@@ -37,6 +37,13 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
     crossOriginResourcePolicy: { policy: 'cross-origin' }, // images are embedded by the web app
   });
   const origins = config.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean);
+  // Chrome's Private/Local Network Access: a public site (e.g. GitHub Pages) calling a backend on the user's own
+  // machine needs this preflight header. Only sent to allowed origins.
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method === 'OPTIONS' && req.headers['access-control-request-private-network'] === 'true' && origins.includes(String(req.headers.origin))) {
+      reply.header('access-control-allow-private-network', 'true');
+    }
+  });
   await app.register(cors, { origin: origins, methods: ['GET', 'POST'], allowedHeaders: ['content-type', 'authorization'] });
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
   await app.register(multipart, { limits: { fileSize: MAX_IMAGE_BYTES, files: 1, fields: 10, fieldSize: 2_000 } });
