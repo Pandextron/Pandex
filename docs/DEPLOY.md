@@ -1,5 +1,10 @@
 # Deploying Pandex to the Nile testnet + GitHub Pages
 
+> **Live on Nile (2026-11-29):** launchpad `TR8E25iHMM42pDwpEVb2gsZsP7Ay3PdkNF`, migrator `TFHVRDjB4QkS56JqMbd2u8wJov8u31dcZG`,
+> start block `73139064` (details in `contracts/deployments/nile.json`). Smoke-tested on Nile: create, buy, sell,
+> fee distribution with buyback-burn; backend indexes it.
+> Note: in sandboxes behind an HTTPS proxy, run the backend with `NODE_USE_ENV_PROXY=1` (Node's built-in fetch ignores proxy env otherwise).
+
 ## 1. Fund the testnet deployer
 Deployer (Nile only, key kept outside the repo): **`TBmD6EKtjrkKZu21or3MQCFyFudowqRd1E`**
 - Discord: join https://discord.com/invite/hqKvyAM and send `!nile TBmD6EKtjrkKZu21or3MQCFyFudowqRd1E`

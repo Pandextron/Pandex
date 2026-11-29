@@ -49,7 +49,10 @@ const virtualToken = 1_073_000_000n * E18;
 const tw = tronWeb(process.env.TRON_NODE || net.node, key);
 console.log('deployer', tw.defaultAddress.base58, 'balance', Number(await tw.trx.getBalance(tw.defaultAddress.base58)) / 1e6, 'TRX');
 const A = compile();
-const pad = await deploy(tw, A.PandexLaunchpad, [treasury, virtualTrx.toString(), virtualToken.toString(), 100, 50, createFee.toString(), migrationFee.toString()], { userFeePercentage: 100 });
+// Resume support: EXISTING_LAUNCHPAD + START_BLOCK skip the launchpad deployment (e.g. after a receipt timeout).
+const pad = process.env.EXISTING_LAUNCHPAD
+  ? { address: process.env.EXISTING_LAUNCHPAD, receipt: { blockNumber: Number(process.env.START_BLOCK) } }
+  : await deploy(tw, A.PandexLaunchpad, [treasury, virtualTrx.toString(), virtualToken.toString(), 100, 50, createFee.toString(), migrationFee.toString()], { userFeePercentage: 100 });
 console.log('launchpad', pad.address);
 const mig = await deploy(tw, A.PandexV3Migrator, [pad.address, net.v3Factory, net.wtrx, treasury], { userFeePercentage: 100 });
 console.log('migrator', mig.address);

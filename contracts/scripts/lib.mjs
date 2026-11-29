@@ -46,7 +46,7 @@ export function tronWeb(fullHost, privateKey) {
   return new TronWeb({ fullHost, privateKey });
 }
 
-export async function waitReceipt(tw, txid, tries = 60) {
+export async function waitReceipt(tw, txid, tries = 240) {
   for (let i = 0; i < tries; i++) {
     const r = await tw.trx.getTransactionInfo(txid);
     if (r && r.id) return r;
