@@ -5,16 +5,8 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   base: process.env.VITE_BASE ?? '/',
   plugins: [react()],
+  // No manual chunk splitting: wallet adapters must evaluate after src/polyfills.ts.
   build: {
-    chunkSizeWarningLimit: 2500,
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          tron: ['tronweb'],
-          wallets: ['@tronweb3/tronwallet-adapters'],
-          charts: ['lightweight-charts'],
-        },
-      },
-    },
+    chunkSizeWarningLimit: 4000,
   },
 });

@@ -1,3 +1,4 @@
+import './polyfills'; // must stay first: wallet adapters need Buffer at load time
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource/chakra-petch/500.css';
