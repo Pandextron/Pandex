@@ -1,0 +1,57 @@
+# Builds the web app and publishes it to GitHub Pages (testnet front end).
+# One-time setup: repo Settings -> Pages -> Source: "GitHub Actions".
+# Repo variables (Settings -> Secrets and variables -> Actions -> Variables):
+#   PANDEX_NETWORK    Nile | Mainnet            (default Nile)
+#   PANDEX_LAUNCHPAD  launchpad address         (from contracts/deployments/<network>.json)
+#   PANDEX_API_URL    backend URL               (default http://127.0.0.1:8787 = backend on your own computer)
+name: Deploy web to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+        env:
+          VITE_BASE: /${{ github.event.repository.name }}/
+          VITE_NETWORK: ${{ vars.PANDEX_NETWORK || 'Nile' }}
+          VITE_TRON_NODE: ${{ (vars.PANDEX_NETWORK == 'Mainnet') && 'https://api.trongrid.io' || 'https://nile.trongrid.io' }}
+          VITE_LAUNCHPAD: ${{ vars.PANDEX_LAUNCHPAD }}
+          VITE_API_URL: ${{ vars.PANDEX_API_URL || 'http://127.0.0.1:8787' }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

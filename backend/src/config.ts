@@ -20,7 +20,7 @@ const schema = z.object({
   SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters'),
   SESSION_TTL_SEC: z.coerce.number().int().default(60 * 60 * 24),
   /** Comma-separated list of allowed browser origins. */
-  CORS_ORIGINS: z.string().default('http://localhost:5173'),
+  CORS_ORIGINS: z.string().default('http://localhost:5173,https://pandextron.github.io'),
   /** ISO country codes blocked at the API (read from a trusted CDN header, e.g. CF-IPCountry). */
   BLOCKED_COUNTRIES: z.string().default('US,GB,CU,IR,KP,SY'),
   COUNTRY_HEADER: z.string().default('cf-ipcountry'),

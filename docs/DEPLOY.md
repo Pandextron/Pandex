@@ -1,0 +1,36 @@
+# Deploying Pandex to the Nile testnet + GitHub Pages
+
+## 1. Fund the testnet deployer
+Deployer (Nile only, key kept outside the repo): **`TBmD6EKtjrkKZu21or3MQCFyFudowqRd1E`**
+- Discord: join https://discord.com/invite/hqKvyAM and send `!nile TBmD6EKtjrkKZu21or3MQCFyFudowqRd1E`
+- or the web faucet https://nileex.io/join/getJoinPage
+Deploying needs ~600 TRX of energy; testing a full graduation needs ~2–3k more (faucet once per 24h).
+
+## 2. Deploy the contracts
+```bash
+cd contracts
+NETWORK=nile DEPLOYER_KEY=<key> TREASURY=<your Nile wallet> node scripts/deploy-network.mjs
+```
+Writes `contracts/deployments/nile.json` (launchpad, migrator, start block). Nile uses a small curve
+(500 TRX virtual reserve) so a token can be filled and graduated with faucet TRX. It graduates into the
+real SunSwap V3 on Nile (factory `TUTGcsGDRScK1gsDPMELV2QZxeESWb1Gac`, WTRX `TYsbWxNnyTgsZaTFaue9hqpxkU3Fkco94a`).
+
+## 3. Run the backend
+On your computer (or a small server):
+```bash
+cd backend && npm ci && (cd ../contracts && npm ci && npm run compile)
+TRON_NODE=https://nile.trongrid.io LAUNCHPAD_ADDRESS=<launchpad> START_BLOCK=<startBlock> \
+SESSION_SECRET=$(openssl rand -hex 32) CORS_ORIGINS=https://pandextron.github.io,http://localhost:5173 \
+BLOCKED_COUNTRIES= npm start
+```
+`BLOCKED_COUNTRIES=` disables the geoblock while testing without a CDN in front.
+
+## 4. Publish the website
+1. Repo **Settings → Pages → Source: GitHub Actions** (Pages on a free plan needs a public repo).
+2. Repo **Settings → Secrets and variables → Actions → Variables**: `PANDEX_LAUNCHPAD=<launchpad>`,
+   optionally `PANDEX_API_URL` (defaults to `http://127.0.0.1:8787`, i.e. the backend on your own machine).
+3. Push to `main` or run the "Deploy web to GitHub Pages" workflow → https://pandextron.github.io/Pandex/
+4. In TronLink switch to the **Nile** network.
+
+## Mainnet (later, after the audit)
+`NETWORK=mainnet` requires explicit `VIRTUAL_TRX`, `CREATE_FEE_TRX`, `MIGRATION_FEE_TRX` and a multisig `TREASURY`.
