@@ -72,7 +72,8 @@ function LiveTicker() {
 export function Footer() {
   return (
     <footer className="footer">
-      PANDEX · RED MEANS UP · Non-custodial interface on TRON. Tokens can go to zero. Pairing is pricing, not ownership. Not available in the US, UK or sanctioned regions.
+      PANDEX · RED MEANS UP · Non-custodial interface on TRON. Tokens can go to zero. Pairing is pricing, not ownership.
+      Holder rewards are discretionary and not income. Not available in the US, UK, Canada or sanctioned regions. · <Link to="/terms" className="up">Terms of Use</Link>
     </footer>
   );
 }

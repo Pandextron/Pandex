@@ -39,6 +39,7 @@ export function Create() {
   const appConfig = useQuery((s) => api.config(s), []);
   const rewardTokens = appConfig.data?.rewardTokens ?? [{ symbol: 'TRX', address: 'TRX', decimals: 6 }];
   const [step, setStep] = useState<Step>('idle');
+  const [pledge, setPledge] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Creator share split: wallets + burn. Default (no wallets) = 100% to you, minus burn.
@@ -65,6 +66,7 @@ export function Create() {
     !file ? 'Add an image' :
     !name.trim() ? 'Add a name' :
     !/^[A-Za-z0-9$._-]{1,10}$/.test(symbol) ? 'Ticker: 1-10 letters/digits' :
+    holderPct > 0 && !pledge ? 'Confirm the holder-rewards rules' :
     routingError;
 
   const launch = async () => {
@@ -179,7 +181,7 @@ export function Create() {
           )}
           <div className="spacer" />
           <span className="muted" style={{ fontSize: 12 }}>🔥 Buyback & burn</span>
-          <input className="slider" style={{ width: 160 }} type="range" min={0} max={100} step={5} value={burnPct} onChange={(e) => setBurnPct(Number(e.target.value))} />
+          <input className="slider" style={{ width: 160 }} type="range" min={0} max={100} step={5} value={burnPct} onChange={(e) => setBurnPct(Number(e.target.value))} aria-label="Buyback & burn share" />
           <span className="mono" style={{ width: 44, textAlign: 'right' }}>{burnPct}%</span>
         </div>
         <div className="row" style={{ marginTop: 10, flexWrap: 'wrap' }}>
@@ -201,8 +203,12 @@ export function Create() {
               <input className="input mono" inputMode="numeric" value={minHolder} onChange={(e) => setMinHolder(e.target.value.replace(/[^0-9]/g, ''))} />
             </div>
             <p className="dim" style={{ fontSize: 11, margin: 0, flexBasis: '100%' }}>
-              Holders with at least {Number(minHolder || 0).toLocaleString('en-US')} tokens earn a share and claim it with one click. Rewards are not guaranteed and depend on trading volume.
+              Holders with at least {Number(minHolder || 0).toLocaleString('en-US')} tokens get a share and claim it with one click. Rewards are discretionary, depend on trading activity and can be zero.
             </p>
+            <label className="row" style={{ alignItems: 'flex-start', gap: 8, fontSize: 12, flexBasis: '100%', cursor: 'pointer' }}>
+              <input type="checkbox" checked={pledge} onChange={(e) => setPledge(e.target.checked)} style={{ accentColor: 'var(--red)', marginTop: 2 }} />
+              <span>I will not describe holder rewards as income, yield, APY, dividends, profit sharing or guaranteed, anywhere. Tokens that do may be hidden.</span>
+            </label>
           </div>
         )}
         {(recipients.length > 0 || burnPct + holderPct > 100) && (

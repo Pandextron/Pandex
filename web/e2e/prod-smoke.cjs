@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
   const url = process.argv[2] || 'http://localhost:4173/Pandex/';
   const b = await chromium.launch();
   const p = await b.newPage();
+  await p.addInitScript(() => { try { localStorage.setItem('pandex.terms.v1', 'yes'); } catch {} });
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
   await p.goto(url);

@@ -31,6 +31,14 @@ const httpsUrl = (hosts?: string[]) =>
       }
     }, 'must be an https URL' + (hosts ? ` on ${hosts.join(', ')}` : ''));
 
+/**
+ * Promise language is not allowed in token names or descriptions (Terms §4, §7): rewards are discretionary and
+ * must never be presented as income or returns.
+ */
+export const PROMISE_PATTERN =
+  /\b(dividends?|passive[\s-]*income|apy|apr|guarantee[ds]?|guaranteed|yield(?:s|ing)?|profit[\s-]*shar\w*|revenue[\s-]*shar\w*|returns?\s+on\s+investment|roi|risk[\s-]*free|\d+\s*x\s+guaranteed)\b/i;
+const noPromises = (label: string) => (v: string) => !PROMISE_PATTERN.test(v) || `${label} must not promise income, yield or returns`;
+
 export const metadataFields = z.object({
   name: z.string().trim().min(1).max(32),
   symbol: z.string().trim().min(1).max(10).regex(/^[A-Za-z0-9$._-]+$/, 'letters, digits, $ . _ - only'),
@@ -38,6 +46,11 @@ export const metadataFields = z.object({
   website: httpsUrl().optional().or(z.literal('').transform(() => undefined)),
   twitter: httpsUrl(['x.com', 'twitter.com']).optional().or(z.literal('').transform(() => undefined)),
   telegram: httpsUrl(['t.me']).optional().or(z.literal('').transform(() => undefined)),
+}).superRefine((v, ctx) => {
+  for (const key of ['name', 'symbol', 'description'] as const) {
+    const msg = noPromises(key)(v[key] ?? '');
+    if (msg !== true) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: msg });
+  }
 });
 export type MetadataFields = z.infer<typeof metadataFields>;
 

@@ -16,6 +16,7 @@ async function walletPage(browser, user) {
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
   await page.exposeFunction('__signMsg', (m) => user.trx.signMessageV2(m));
   await page.exposeFunction('__signTx', (tx) => user.trx.sign(tx));
+  await page.addInitScript(() => { try { localStorage.setItem('pandex.terms.v1', 'yes'); } catch {} });
   await page.addInitScript(({ address, hex, node }) => {
     const tronWeb = { ready: true, defaultAddress: { base58: address, hex }, fullNode: { host: node }, solidityNode: { host: node }, eventServer: { host: node }, trx: { sign: (tx) => window.__signTx(tx), signMessageV2: (m) => window.__signMsg(m) } };
     window.tron = { isTronLink: true, tronWeb, request: async ({ method }) => (/requestAccounts/.test(method) ? [address] : method.includes('chainId') ? '0xcd8690dc' : null), on: () => {}, removeListener: () => {} };
@@ -40,11 +41,12 @@ async function connect(page, url) {
   const c = await walletPage(browser, creator);
   await connect(c, APP + '#/create');
   await c.locator('input[type=file]').setInputFiles(IMAGE);
-  await c.getByPlaceholder('Red Panda').fill('Dividend Panda');
+  await c.getByPlaceholder('Red Panda').fill('Reward Panda');
   await c.getByPlaceholder('RPANDA').fill('DIVP');
   await c.getByLabel('Holder rewards share').fill('50');
   await c.locator('select').selectOption({ label: 'TUSD' });
   await c.locator('input[inputmode=numeric]').fill('1000');
+  await c.getByText('I will not describe holder rewards').click(); // creator pledge
   await c.getByRole('button', { name: /Launch for/ }).click();
   await c.waitForURL(/#\/t\/T/, { timeout: 60000 });
   const token = c.url().split('/t/')[1];

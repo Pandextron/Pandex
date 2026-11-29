@@ -11,6 +11,7 @@ const [token, out = path.join(__dirname, 'shots')] = process.argv.slice(2);
 async function withWallet(page, user) {
   await page.exposeFunction('__signMsg', (m) => user.trx.signMessageV2(m));
   await page.exposeFunction('__signTx', (tx) => user.trx.sign(tx));
+  await page.addInitScript(() => { try { localStorage.setItem('pandex.terms.v1', 'yes'); } catch {} });
   await page.addInitScript(({ address, hex, node }) => {
     const tronWeb = { ready: true, defaultAddress: { base58: address, hex }, fullNode: { host: node }, solidityNode: { host: node }, eventServer: { host: node }, trx: { sign: (tx) => window.__signTx(tx), signMessageV2: (m) => window.__signMsg(m) } };
     window.tron = { isTronLink: true, tronWeb, request: async ({ method }) => (/requestAccounts/.test(method) ? [address] : method.includes('chainId') ? '0xcd8690dc' : null), on: () => {}, removeListener: () => {} };
@@ -43,6 +44,7 @@ async function withWallet(page, user) {
 
   const ctx = await browser.newContext({ ...devices['iPhone 13'] });
   const phone = await ctx.newPage();
+  await phone.addInitScript(() => { try { localStorage.setItem('pandex.terms.v1', 'yes'); } catch {} });
   await phone.goto(APP);
   await phone.waitForSelector('.card', { timeout: 15000 });
   await phone.waitForTimeout(800);

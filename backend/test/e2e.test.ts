@@ -114,6 +114,9 @@ test('metadata: requires auth, rejects SVG and bad links', async () => {
   const token = await signIn(alice);
   f = fd(); f.set('image', new Blob([Buffer.from('<svg onload="alert(1)"/>')]), 'x.png');
   assert.equal((await fetch(base + '/metadata', { method: 'POST', body: f, headers: { authorization: 'Bearer ' + token } })).status, 400);
+  f = fd(); f.set('image', new Blob([PNG]), 'a.png'); f.set('description', 'Guaranteed 20% APY passive income!');
+  const promise = await fetch(base + '/metadata', { method: 'POST', body: f, headers: { authorization: 'Bearer ' + token } });
+  assert.equal(promise.status, 400, 'promise language rejected');
   f = fd(); f.set('image', new Blob([PNG]), 'a.png'); f.set('twitter', 'https://evil.example/x');
   assert.equal((await fetch(base + '/metadata', { method: 'POST', body: f, headers: { authorization: 'Bearer ' + token } })).status, 400);
 });

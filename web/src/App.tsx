@@ -5,6 +5,8 @@ import { Board } from './pages/Board';
 import { TokenPage } from './pages/TokenPage';
 import { Create } from './pages/Create';
 import { Profile } from './pages/Profile';
+import { Terms } from './pages/Terms';
+import { EntryGate } from './components/EntryGate';
 import { Empty } from './components/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
@@ -12,6 +14,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 export default function App() {
   return (
     <HashRouter>
+      <EntryGate>
       <Header />
       <main>
         <RoutedBoundary>
@@ -20,11 +23,13 @@ export default function App() {
           <Route path="/create" element={<Create />} />
           <Route path="/t/:address" element={<TokenPage />} />
           <Route path="/u/:address" element={<Profile />} />
+          <Route path="/terms" element={<Terms />} />
           <Route path="*" element={<div className="shell"><Empty title="Page not found" /></div>} />
         </Routes>
         </RoutedBoundary>
       </main>
       <Footer />
+      </EntryGate>
     </HashRouter>
   );
 }

@@ -20,6 +20,7 @@ const IMAGE = process.argv[2];
   page.on('console', (m) => { if (m.type() === 'error') console.log('[console]', m.text().slice(0, 500)); });
   await page.exposeFunction('__signMsg', (m) => user.trx.signMessageV2(m));
   await page.exposeFunction('__signTx', (tx) => user.trx.sign(tx));
+  await page.addInitScript(() => { try { localStorage.setItem('pandex.terms.v1', 'yes'); } catch {} });
   await page.addInitScript(({ address, hex, node }) => {
     const tronWeb = { ready: true, defaultAddress: { base58: address, hex }, fullNode: { host: node }, solidityNode: { host: node }, eventServer: { host: node }, trx: { sign: (tx) => window.__signTx(tx), signMessageV2: (m) => window.__signMsg(m) } };
     window.tron = { isTronLink: true, tronWeb, request: async ({ method }) => (/requestAccounts/.test(method) ? [address] : method.includes('chainId') ? '0xcd8690dc' : null), on: () => {}, removeListener: () => {} };
@@ -38,7 +39,7 @@ const IMAGE = process.argv[2];
   await page.getByPlaceholder('RPANDA').fill('UITEST');
   await page.getByPlaceholder('What is it? Why will it go up?').fill('Launched by the browser e2e test');
   await page.getByPlaceholder('https://x.com/…').fill('https://x.com/pandex');
-  await page.locator('input.slider').fill('20');
+  await page.getByLabel('Buyback & burn share').fill('20');
   await page.getByPlaceholder('0', { exact: true }).fill('300');
   await page.getByRole('button', { name: /Launch for/ }).click();
   await page.waitForURL(/#\/t\/T/, { timeout: 60000 });
