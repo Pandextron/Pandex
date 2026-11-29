@@ -23,7 +23,7 @@ export function TokenPage() {
   const reloadAll = () => { tok.reload(); trades.reload(); candles.reload(); holders.reload(); };
   useLiveFeed((e) => { if (e.token === address) reloadAll(); });
 
-  if (tok.error && !tok.data) return <div className="shell"><Empty title="Token not found">{tok.error}</Empty></div>;
+  if (tok.error && !tok.data) return <Pending address={address} error={tok.error} onRetry={tok.reload} />;
   const t = tok.data && 'address' in tok.data ? tok.data : null;
   if (!t) return <div className="shell"><div className="facet" style={{ height: 300, marginTop: 20, opacity: 0.4 }} /></div>;
   const links = t.metadata?.links;
@@ -199,5 +199,25 @@ function RewardsPanel({ token: t, onClaimed }: { token: Token; onClaimed: () => 
       {msg && <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>{msg}</p>}
       <p className="dim" style={{ fontSize: 11, marginBottom: 0 }}>Claiming costs a small network fee (~40k energy). Rewards are discretionary, not guaranteed, and give no claim on anything.</p>
     </Panel>
+  );
+}
+
+/** A just-launched token appears once TRON finalises its block (~1 min). Retry quickly until then. */
+function Pending({ address, error, onRetry }: { address: string; error: string; onRetry: () => void }) {
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => { setTries((n) => n + 1); onRetry(); }, 3000);
+    return () => clearInterval(id);
+  }, [onRetry]);
+  const notFound = /not found/i.test(error);
+  return (
+    <div className="shell">
+      <Empty title={notFound ? 'Confirming on TRON…' : "Can't load this token"}>
+        {notFound ? (
+          <>New tokens appear once their block is final, usually within about a minute.<br />
+            <span className="dim mono" style={{ fontSize: 11 }}>{address} · checking ({tries})</span></>
+        ) : error}
+      </Empty>
+    </div>
   );
 }
