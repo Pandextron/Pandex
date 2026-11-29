@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { TronWeb } from 'tronweb';
 import { useWallet } from '@tronweb3/tronwallet-adapter-react-hooks';
 import { api } from '../lib/api';
+import { useQuery } from '../lib/hooks';
 import { useSession } from '../wallet/session';
 import { useLaunchpad, validateFeeRouting, type FeeRouting } from '../wallet/launchpad';
 import { Panel } from '../components/ui';
@@ -32,14 +33,20 @@ export function Create() {
   const [initialBuy, setInitialBuy] = useState('');
   const [recipients, setRecipients] = useState<{ address: string; pct: string }[]>([]);
   const [burnPct, setBurnPct] = useState(0);
+  const [holderPct, setHolderPct] = useState(0);
+  const [rewardToken, setRewardToken] = useState('TRX');
+  const [minHolder, setMinHolder] = useState('100000');
+  const appConfig = useQuery((s) => api.config(s), []);
+  const rewardTokens = appConfig.data?.rewardTokens ?? [{ symbol: 'TRX', address: 'TRX', decimals: 6 }];
   const [step, setStep] = useState<Step>('idle');
   const [error, setError] = useState<string | null>(null);
 
   // Creator share split: wallets + burn. Default (no wallets) = 100% to you, minus burn.
   const routing: FeeRouting = useMemo(() => {
-    if (recipients.length === 0) return { recipients: [], burnBps: Math.round(burnPct * 100) };
-    return { recipients: recipients.map((r) => ({ address: r.address.trim(), bps: Math.round(Number(r.pct) * 100) })), burnBps: Math.round(burnPct * 100) };
-  }, [recipients, burnPct]);
+    const extra = { burnBps: Math.round(burnPct * 100), holderBps: Math.round(holderPct * 100), rewardToken, minHolderTokens: Number(minHolder) || 0 };
+    if (recipients.length === 0) return { recipients: [], ...extra };
+    return { recipients: recipients.map((r) => ({ address: r.address.trim(), bps: Math.round(Number(r.pct) * 100) })), ...extra };
+  }, [recipients, burnPct, holderPct, rewardToken, minHolder]);
   const routingError = useMemo(() => {
     try { validateFeeRouting(routing); return null; } catch (e) { return (e as Error).message; }
   }, [routing]);
@@ -147,12 +154,13 @@ export function Create() {
       <Panel title="Creator fees" right={<span className="chip">0.5% of every trade</span>}>
         <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>Choose where your creator share goes. <b>Locked forever at launch.</b></p>
         <div className="split-bar" style={{ marginBottom: 12 }}>
-          {recipients.length === 0 ? <i style={{ width: 100 - burnPct + '%', background: COLORS[0] }} /> : recipients.map((r, i) => <i key={i} style={{ width: (Number(r.pct) || 0) + '%', background: COLORS[i] }} />)}
+          {recipients.length === 0 ? <i style={{ width: 100 - burnPct - holderPct + '%', background: COLORS[0] }} /> : recipients.map((r, i) => <i key={i} style={{ width: (Number(r.pct) || 0) + '%', background: COLORS[i] }} />)}
+          {holderPct > 0 && <i style={{ width: holderPct + '%', background: '#ffd24a' }} />}
           {burnPct > 0 && <i style={{ width: burnPct + '%', background: '#5c5c68' }} />}
         </div>
         {recipients.length === 0 ? (
           <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 13 }}>
-            <span>You {address ? `(${short(address)})` : ''}</span><span>{100 - burnPct}%</span>
+            <span>You {address ? `(${short(address)})` : ''}</span><span>{Math.max(0, 100 - burnPct - holderPct)}%</span>
           </div>
         ) : (
           recipients.map((r, i) => (
@@ -167,14 +175,41 @@ export function Create() {
         )}
         <div className="row" style={{ marginTop: 10, flexWrap: 'wrap' }}>
           {recipients.length < 3 && (
-            <button className="btn btn-sm" onClick={() => setRecipients(recipients.length === 0 ? [{ address: address ?? '', pct: String(100 - burnPct) }, { address: '', pct: '0' }] : [...recipients, { address: '', pct: '0' }])}>+ Add wallet</button>
+            <button className="btn btn-sm" onClick={() => setRecipients(recipients.length === 0 ? [{ address: address ?? '', pct: String(100 - burnPct - holderPct) }, { address: '', pct: '0' }] : [...recipients, { address: '', pct: '0' }])}>+ Add wallet</button>
           )}
           <div className="spacer" />
           <span className="muted" style={{ fontSize: 12 }}>🔥 Buyback & burn</span>
           <input className="slider" style={{ width: 160 }} type="range" min={0} max={100} step={5} value={burnPct} onChange={(e) => setBurnPct(Number(e.target.value))} />
           <span className="mono" style={{ width: 44, textAlign: 'right' }}>{burnPct}%</span>
         </div>
-        {recipients.length > 0 && <p className={walletsTotal + burnPct === 100 ? 'ok' : 'err'} style={{ marginBottom: 0 }}>Total: {walletsTotal + burnPct}% {walletsTotal + burnPct === 100 ? '✓' : '(must be 100%)'}</p>}
+        <div className="row" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+          <span className="muted" style={{ fontSize: 12 }}>💎 Holder rewards</span>
+          <div className="spacer" />
+          <input className="slider" style={{ width: 160 }} type="range" min={0} max={100} step={5} value={holderPct} onChange={(e) => setHolderPct(Number(e.target.value))} aria-label="Holder rewards share" />
+          <span className="mono" style={{ width: 44, textAlign: 'right' }}>{holderPct}%</span>
+        </div>
+        {holderPct > 0 && (
+          <div className="row" style={{ marginTop: 10, gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <div className="field" style={{ marginBottom: 0, minWidth: 160 }}>
+              <label>Paid in</label>
+              <select className="input" value={rewardToken} onChange={(e) => setRewardToken(e.target.value)}>
+                {rewardTokens.map((t) => <option key={t.address} value={t.address}>{t.symbol}</option>)}
+              </select>
+            </div>
+            <div className="field" style={{ marginBottom: 0, flex: 1, minWidth: 200 }}>
+              <label>Minimum holding to earn (tokens)</label>
+              <input className="input mono" inputMode="numeric" value={minHolder} onChange={(e) => setMinHolder(e.target.value.replace(/[^0-9]/g, ''))} />
+            </div>
+            <p className="dim" style={{ fontSize: 11, margin: 0, flexBasis: '100%' }}>
+              Holders with at least {Number(minHolder || 0).toLocaleString('en-US')} tokens earn a share and claim it with one click. Rewards are not guaranteed and depend on trading volume.
+            </p>
+          </div>
+        )}
+        {(recipients.length > 0 || burnPct + holderPct > 100) && (
+          <p className={walletsTotal + burnPct + holderPct === 100 || (recipients.length === 0 && burnPct + holderPct <= 100) ? 'ok' : 'err'} style={{ marginBottom: 0 }}>
+            Total: {(recipients.length ? walletsTotal : 100 - burnPct - holderPct) + burnPct + holderPct}% {walletsTotal + burnPct + holderPct === 100 || (recipients.length === 0 && burnPct + holderPct <= 100) ? '✓' : '(must be 100%)'}
+          </p>
+        )}
       </Panel>
 
       <div style={{ height: 16 }} />

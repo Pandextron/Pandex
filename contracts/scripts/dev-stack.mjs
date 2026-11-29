@@ -20,13 +20,36 @@ const V3F = require('@uniswap/v3-core/artifacts/contracts/UniswapV3Factory.sol/U
 
 const factory = await deploy(owner, { abi: V3F.abi, bytecode: V3F.bytecode.replace(/^0x/, '') }, []);
 const wtrx = await deploy(owner, A.WTRX9, []);
-const pad = await deploy(owner, A.PandexLaunchpad, [treasury, (35_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (300n * SUN).toString()], { userFeePercentage: 1 });
+const vault = await deploy(owner, A.PandexRewards, [factory.address, wtrx.address, owner.defaultAddress.base58]);
+const rfac = await deploy(owner, A.PandexRewardTokenFactory, []);
+const pad = await deploy(owner, A.PandexLaunchpad, [treasury, (35_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (300n * SUN).toString(), rfac.address, vault.address], { userFeePercentage: 1 });
+await send(owner, await owner.contract(A.PandexRewards.abi, vault.address), 'setLaunchpad', [pad.address]);
 const mig = await deploy(owner, A.PandexV3Migrator, [pad.address, factory.address, wtrx.address, treasury], { userFeePercentage: 1 });
 await send(owner, await owner.contract(A.PandexLaunchpad.abi, pad.address), 'setMigrator', [mig.address]);
 
+// Test reward token (TUSD) with a TUSD/WTRX 0.3% V3 pool, allowlisted for holder rewards.
+const P = require('@uniswap/v3-core/artifacts/contracts/UniswapV3Pool.sol/UniswapV3Pool.json');
+const tusd = await deploy(owner, A.TestToken, []);
+const f = await owner.contract(V3F.abi, factory.address);
+await send(owner, f, 'createPool', [tusd.address, wtrx.address, 3000]);
+const poolAddr = owner.address.fromHex(await f.getPool(tusd.address, wtrx.address, 3000).call());
+const pool = await owner.contract(P.abi, poolAddr);
+const tusdIs0 = owner.address.fromHex(await pool.token0().call()) === tusd.address;
+await send(owner, pool, 'initialize', [BigInt(Math.floor(Math.sqrt(tusdIs0 ? 1 / 0.3 : 0.3) * 2 ** 96)).toString()]);
+const helper = await deploy(owner, A.V3LiquidityHelper, []);
+const tc = await owner.contract(A.TestToken.abi, tusd.address);
+await send(owner, tc, 'mint', [owner.defaultAddress.base58, (10_000_000n * SUN).toString()]);
+await send(owner, tc, 'approve', [helper.address, (2n ** 255n).toString()]);
+const wc = await owner.contract(A.WTRX9.abi, wtrx.address);
+await send(owner, wc, 'deposit', [], { callValue: Number(200_000n * SUN) });
+await send(owner, wc, 'approve', [helper.address, (2n ** 255n).toString()]);
+await send(owner, await owner.contract(A.V3LiquidityHelper.abi, helper.address), 'addFullRange', [poolAddr, '50000000000']);
+await send(owner, await owner.contract(A.PandexRewards.abi, vault.address), 'allowRewardToken', [tusd.address, 3000]);
+
 const out = {
   network: 'local', node: NODE, launchpad: pad.address, startBlock: pad.receipt.blockNumber,
-  migrator: mig.address, v3Factory: factory.address, wtrx: wtrx.address, treasury,
+  migrator: mig.address, rewardsVault: vault.address, rewardTokenFactory: rfac.address, keeper: owner.defaultAddress.base58,
+  v3Factory: factory.address, wtrx: wtrx.address, treasury, testRewardToken: tusd.address, keeperKey: keys[0],
 };
 fs.mkdirSync(path.join(ROOT, 'deployments'), { recursive: true });
 fs.writeFileSync(path.join(ROOT, 'deployments', 'local.json'), JSON.stringify(out, null, 2));

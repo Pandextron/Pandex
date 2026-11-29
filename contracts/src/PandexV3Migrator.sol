@@ -2,14 +2,19 @@
 pragma solidity 0.8.20;
 
 import {IPandexMigrator} from "./IPandexMigrator.sol";
-import {IV3Factory, IV3Pool, IWTRX, IERC20Min, ILaunchpadFeeConfig} from "./interfaces/IV3.sol";
+import {IV3Factory, IV3Pool, IWTRX, IERC20Min} from "./interfaces/IV3.sol";
+
+interface ILaunchpadCreatorPot {
+    function addCreatorFees(address token) external payable;
+}
 import {PandexMath} from "./lib/PandexMath.sol";
 
 /// @title PandexV3Migrator
 /// @notice Graduates a completed Pandex curve into a SunSwap V3 (Uniswap V3 fork) 1% pool and LOCKS the
 ///         liquidity forever: this contract is the permanent owner of every full-range position and has
 ///         no function that removes liquidity. Swap fees can be collected by anyone:
-///           - TRX side (WTRX): 50% treasury, 50% to the token's creator fee wallets
+///           - TRX side (WTRX): 50% treasury, 50% into the token's creator pot on the launchpad (then routed by the
+///             token's fee settings: wallets / holder rewards)
 ///           - token side: burned
 /// @dev No owner, no admin, no upgrade. Only the launchpad can call migrate().
 contract PandexV3Migrator is IPandexMigrator {
@@ -129,7 +134,7 @@ contract PandexV3Migrator is IPandexMigrator {
             wtrx.withdraw(trxFees);
             uint256 toTreasury = trxFees / 2;
             _payOrOwe(token, treasury, toTreasury);
-            _payCreatorWallets(token, p.creator, trxFees - toTreasury);
+            ILaunchpadCreatorPot(launchpad).addCreatorFees{value: trxFees - toTreasury}(token);
         }
         emit FeesCollected(token, trxFees, tokenFees);
     }
@@ -193,22 +198,6 @@ contract PandexV3Migrator is IPandexMigrator {
         l = l - l / 100_000; // 0.001% margin for the pool's own rounding
         require(l <= type(uint128).max, "liquidity overflow");
         return uint128(l);
-    }
-
-    function _payCreatorWallets(address token, address creator, uint256 amount) internal {
-        if (amount == 0) return;
-        (address[3] memory r, uint16[3] memory b,) = ILaunchpadFeeConfig(launchpad).feeConfig(token);
-        uint256 total;
-        for (uint256 i = 0; i < 3; i++) if (r[i] != address(0)) total += b[i];
-        if (total == 0) return _payOrOwe(token, creator, amount);
-        uint256 paid;
-        for (uint256 i = 0; i < 3; i++) {
-            if (r[i] == address(0)) break;
-            bool last = i == 2 || r[i + 1] == address(0);
-            uint256 amt = last ? amount - paid : (amount * b[i]) / total;
-            paid += amt;
-            _payOrOwe(token, r[i], amt);
-        }
     }
 
     function _payOrOwe(address token, address to, uint256 amount) internal {

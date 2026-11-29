@@ -11,6 +11,7 @@ const V3P = require('@uniswap/v3-core/artifacts/contracts/UniswapV3Pool.sol/Unis
 
 const NODE = process.env.TRON_NODE || 'http://127.0.0.1:9090';
 const SUN = 1_000_000n;
+const ZERO = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'; // zero address
 const E18 = 10n ** 18n;
 const deadline = () => Math.floor(Date.now() / 1000) + 600;
 const big = (v) => BigInt(v.toString());
@@ -25,7 +26,7 @@ function createdToken(tw, r) {
 
 async function launchAndFill(name, feeCfg = [[], [], 0]) {
   const pa = await alice.contract(A.PandexLaunchpad.abi, padAddr);
-  const r = await send(alice, pa, 'createToken', [name, name.slice(0, 6).toUpperCase(), '0x' + '66'.repeat(32), ...feeCfg, 0, deadline()], { callValue: Number(20n * SUN) });
+  const r = await send(alice, pa, 'createToken', [name, name.slice(0, 6).toUpperCase(), '0x' + '66'.repeat(32), ...feeCfg, 0, ZERO, 0, 0, deadline()], { callValue: Number(20n * SUN) });
   const token = createdToken(alice, r);
   const pb = await bob.contract(A.PandexLaunchpad.abi, padAddr);
   await send(bob, pb, 'buy', [token, 0, deadline()], { callValue: Number(5_000n * SUN) }); // fills (small-reserve curve)
@@ -47,7 +48,7 @@ before(async () => {
   wtrxAddr = (await deploy(owner, A.WTRX9, [])).address;
   helperAddr = (await deploy(owner, A.V3SwapHelper, [])).address;
   // Small curve (1,000 TRX virtual) so tests can fill it.
-  padAddr = (await deploy(owner, A.PandexLaunchpad, [treasury, (1_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (10n * SUN).toString()], { userFeePercentage: 1 })).address;
+  padAddr = (await deploy(owner, A.PandexLaunchpad, [treasury, (1_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (10n * SUN).toString(), ZERO, ZERO], { userFeePercentage: 1 })).address;
   migAddr = (await deploy(owner, A.PandexV3Migrator, [padAddr, factoryAddr, wtrxAddr, treasury])).address;
   const pad = await owner.contract(A.PandexLaunchpad.abi, padAddr);
   await send(owner, pad, 'setMigrator', [migAddr]);
@@ -118,15 +119,20 @@ test('after graduation tokens trade on the pool; fees: TRX side 50% treasury / 5
   await send(carol, h, 'swapExactIn', [pool, tokenIs0, (got / 2n).toString()]);
 
   const tBefore = big(await carol.trx.getBalance(treasury));
-  const wBefore = big(await carol.trx.getBalance(w1));
+  const padC = await carol.contract(A.PandexLaunchpad.abi, padAddr);
+  const potBefore = big(await padC.creatorPot(token).call());
   const burn = carol.address.fromHex('41000000000000000000000000000000000000dead');
   const burnBefore = big(await t.balanceOf(burn).call());
   const c = await send(carol, await carol.contract(A.PandexV3Migrator.abi, migAddr), 'collectFees', [token]); // anyone
   energy.push(['collectFees', c.receipt.energy_usage_total]);
   const toTreasury = big(await carol.trx.getBalance(treasury)) - tBefore;
-  const toCreator = big(await carol.trx.getBalance(w1)) - wBefore;
+  const toCreatorPot = big(await padC.creatorPot(token).call()) - potBefore;
   assert.ok(toTreasury >= 2_400_000n && toTreasury <= 2_600_000n, 'treasury got half of the 1% fee on 500 TRX: ' + toTreasury);
-  assert.ok(toCreator >= toTreasury && toCreator - toTreasury <= 1n, 'creator wallet got the other half');
+  assert.ok(toCreatorPot >= toTreasury && toCreatorPot - toTreasury <= 1n, 'other half went to the creator pot');
+  // ...and the creator's fee routing pays it out
+  const wBefore = big(await carol.trx.getBalance(w1));
+  await send(carol, padC, 'distributeCreatorFees', [token]);
+  assert.ok(big(await carol.trx.getBalance(w1)) - wBefore >= toCreatorPot, 'creator wallet paid via its routing');
   assert.ok(big(await t.balanceOf(burn).call()) > burnBefore, 'token-side fees burned');
 
   // The position can never be withdrawn: the migrator has no such function and pool positions are keyed by owner.
@@ -136,7 +142,7 @@ test('after graduation tokens trade on the pool; fees: TRX side 50% treasury / 5
 
 test('before graduation nobody can seed a pool; an early-initialized pool is re-priced at graduation', async () => {
   const pa = await alice.contract(A.PandexLaunchpad.abi, padAddr);
-  const r = await send(alice, pa, 'createToken', ['Grief Panda', 'GRIEF', '0x' + '77'.repeat(32), [], [], 0, 0, deadline()], { callValue: Number(20n * SUN) });
+  const r = await send(alice, pa, 'createToken', ['Grief Panda', 'GRIEF', '0x' + '77'.repeat(32), [], [], 0, 0, ZERO, 0, 0, deadline()], { callValue: Number(20n * SUN) });
   const token = createdToken(alice, r);
   const pb = await bob.contract(A.PandexLaunchpad.abi, padAddr);
   await send(bob, pb, 'buy', [token, 0, deadline()], { callValue: Number(100n * SUN) });

@@ -17,6 +17,7 @@ import { buildApp } from '../src/server.js';
 
 const NODE = process.env.TRON_NODE || 'http://127.0.0.1:9090';
 const SUN = 1_000_000n;
+const ZERO = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'; // zero address
 const E18 = 10n ** 18n;
 const deadline = () => Math.floor(Date.now() / 1000) + 600;
 
@@ -51,7 +52,7 @@ before(async () => {
   alice = tronWeb(NODE, keys[1]);
   bob = tronWeb(NODE, keys[2]);
   const treasury = tronWeb(NODE, keys[3]).defaultAddress.base58;
-  const d = await deploy(owner, A.PandexLaunchpad, [treasury, (35_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (300n * SUN).toString()], { userFeePercentage: 1 });
+  const d = await deploy(owner, A.PandexLaunchpad, [treasury, (35_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (300n * SUN).toString(), ZERO, ZERO], { userFeePercentage: 1 });
   padAddr = d.address;
 
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pandex-'));
@@ -132,7 +133,7 @@ test('full flow: metadata -> createToken -> trades -> indexer -> API', async () 
 
   // 2. creator launches with an initial buy; bob trades
   const pa = await alice.contract(A.PandexLaunchpad.abi, padAddr);
-  const r = await send(alice, pa, 'createToken', ['Pandex Test', 'PTEST', metadataHash, [alice.defaultAddress.base58, bob.defaultAddress.base58], [7000, 2000], 1000, 0, deadline()], { callValue: Number(120n * SUN) });
+  const r = await send(alice, pa, 'createToken', ['Pandex Test', 'PTEST', metadataHash, [alice.defaultAddress.base58, bob.defaultAddress.base58], [7000, 2000], 1000, 0, ZERO, 0, 0, deadline()], { callValue: Number(120n * SUN) });
   const topic = alice.sha3('TokenCreated(address,address,string,string,bytes32)').slice(2);
   const ev = r.log.find((l: any) => l.topics[0] === topic);
   const tokenAddr = alice.address.fromHex('41' + ev.topics[1].slice(24));
@@ -191,7 +192,7 @@ test('metadata is ignored if someone reuses another creator\'s hash', async () =
   const f = new FormData(); f.set('name', 'Original'); f.set('symbol', 'ORIG'); f.set('image', new Blob([PNG]), 'p.png');
   const { metadataHash } = await (await fetch(base + '/metadata', { method: 'POST', body: f, headers: { authorization: 'Bearer ' + token } })).json();
   const pb = await bob.contract(A.PandexLaunchpad.abi, padAddr);
-  const r = await send(bob, pb, 'createToken', ['Copycat', 'COPY', metadataHash, [], [], 0, 0, deadline()], { callValue: Number(20n * SUN) });
+  const r = await send(bob, pb, 'createToken', ['Copycat', 'COPY', metadataHash, [], [], 0, 0, ZERO, 0, 0, deadline()], { callValue: Number(20n * SUN) });
   const topic = bob.sha3('TokenCreated(address,address,string,string,bytes32)').slice(2);
   const ev = r.log.find((l: any) => l.topics[0] === topic);
   const tokenAddr = bob.address.fromHex('41' + ev.topics[1].slice(24));

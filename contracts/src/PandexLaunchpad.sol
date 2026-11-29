@@ -4,6 +4,23 @@ pragma solidity 0.8.20;
 import {PandexToken} from "./PandexToken.sol";
 import {IPandexMigrator} from "./IPandexMigrator.sol";
 
+interface IRewardTokenFactory {
+    function create(string calldata, string calldata, uint256, address, uint256, address) external returns (address);
+}
+
+interface IPandexRewards {
+    function isAllowed(address rewardToken) external view returns (bool);
+    function deposit(address token) external payable;
+}
+
+interface IRewardToken {
+    function exclude(address account) external;
+    function distributeTRX() external payable;
+    function openTransfers() external;
+    function transfer(address, uint256) external returns (bool);
+    function transferFrom(address, address, uint256) external returns (bool);
+}
+
 /// @title PandexLaunchpad
 /// @notice One contract holds every bonding curve (TRX-priced, constant product with virtual reserves).
 ///         Being a single contract lets the deployer sponsor users' Energy through TRON's energy sharing.
@@ -13,8 +30,9 @@ import {IPandexMigrator} from "./IPandexMigrator.sol";
 ///      - Fees are pull/distribute based, TRX transfers happen after state updates, all mutating
 ///        entry points are nonReentrant.
 ///      Creator fee routing (chosen at launch, immutable): up to 3 recipient wallets plus an optional
-///      buyback-and-burn share. Trades only add to one per-token pot (cheap); anyone can trigger
-///      distribution.
+///      buyback-and-burn share and an optional holder-rewards share (paid in TRX or an allowlisted reward
+///      token, claimed by holders above a minimum balance). Trades only add to one per-token pot (cheap);
+///      anyone can trigger distribution.
 contract PandexLaunchpad {
     // ---------------------------------------------------------------- constants (fixed at deploy)
     uint256 public constant TOTAL_SUPPLY = 1_000_000_000e18;
@@ -31,6 +49,8 @@ contract PandexLaunchpad {
     uint256 public immutable createFee;    // flat TRX fee to launch (sun)
     uint256 public immutable migrationFee; // flat TRX fee taken at graduation (sun)
     address public immutable treasury;     // protocol fees (multisig)
+    IRewardTokenFactory public immutable rewardTokenFactory;
+    IPandexRewards public immutable rewardsVault;
 
     // ---------------------------------------------------------------- state
     struct Curve {
@@ -44,11 +64,13 @@ contract PandexLaunchpad {
         bytes32 metadataHash; // keccak256 of the off-chain metadata document (image, socials, description)
     }
 
-    /// @notice Where a token's creator fees go. bps are shares of the creator pot; sum(bps) + burnBps == 10_000.
+    /// @notice Where a token's creator fees go. bps are shares of the creator pot;
+    ///         sum(bps) + burnBps + holderBps == 10_000.
     struct FeeConfig {
         address[3] recipients;
         uint16[3] bps;
         uint16 burnBps;
+        uint16 holderBps;
     }
 
     mapping(address => Curve) public curves;
@@ -56,6 +78,8 @@ contract PandexLaunchpad {
     mapping(address => uint256) public creatorPot; // per token, undistributed creator fees
     mapping(address => uint256) public burnReserve; // per token, burn share waiting for graduation
     mapping(address => uint256) public owed;        // TRX that could not be pushed to a recipient
+    mapping(address => address) public rewardTokenOf; // reward-type tokens: token => reward token (TRX = address(1) marker)
+    mapping(address => bool) public isRewardToken;
     uint256 public protocolFees;
     uint256 public tokenCount;
 
@@ -67,6 +91,8 @@ contract PandexLaunchpad {
     // ---------------------------------------------------------------- events
     event TokenCreated(address indexed token, address indexed creator, string name, string symbol, bytes32 metadataHash);
     event FeeConfigSet(address indexed token, address[3] recipients, uint16[3] bps, uint16 burnBps);
+    event HolderRewardsSet(address indexed token, uint16 holderBps, address rewardToken, uint256 minHolderBalance);
+    event HolderRewardsFunded(address indexed token, uint256 trx);
     event Trade(
         address indexed token,
         address indexed trader,
@@ -113,7 +139,9 @@ contract PandexLaunchpad {
         uint256 feeBps_,
         uint256 creatorBps_,
         uint256 createFee_,
-        uint256 migrationFee_
+        uint256 migrationFee_,
+        address rewardTokenFactory_,
+        address rewardsVault_
     ) {
         require(treasury_ != address(0), "treasury");
         require(feeBps_ > 0 && feeBps_ <= 500 && creatorBps_ <= feeBps_, "fees");
@@ -125,6 +153,8 @@ contract PandexLaunchpad {
         creatorBps = creatorBps_;
         createFee = createFee_;
         migrationFee = migrationFee_;
+        rewardTokenFactory = IRewardTokenFactory(rewardTokenFactory_);
+        rewardsVault = IPandexRewards(rewardsVault_);
         owner = msg.sender;
         emit OwnershipTransferred(address(0), msg.sender);
     }
@@ -135,6 +165,9 @@ contract PandexLaunchpad {
     /// @param recipients   creator fee recipients (0-3). Empty = 100% to msg.sender.
     /// @param recipientBps share of the creator fees for each recipient (bps).
     /// @param burnBps      share of the creator fees used to buy back and burn the token.
+    /// @param holderBps    share of the creator fees paid to holders (0 = standard token without rewards).
+    /// @param rewardToken  what holders are paid in: address(0) = TRX, otherwise an allowlisted token.
+    /// @param minHolderBalance minimum token balance (18 decimals) to earn rewards.
     function createToken(
         string calldata name_,
         string calldata symbol_,
@@ -142,12 +175,20 @@ contract PandexLaunchpad {
         address[] calldata recipients,
         uint16[] calldata recipientBps,
         uint16 burnBps,
+        uint16 holderBps,
+        address rewardToken,
+        uint256 minHolderBalance,
         uint256 minTokensOut,
         uint256 deadline
     ) external payable nonReentrant beforeDeadline(deadline) returns (address token, uint256 bought) {
         require(!creationPaused, "paused");
         require(msg.value >= createFee, "create fee");
-        token = _launch(name_, symbol_, metadataHash, _validateFeeConfig(recipients, recipientBps, burnBps));
+        FeeConfig memory fc = _validateFeeConfig(recipients, recipientBps, burnBps, holderBps);
+        if (holderBps > 0) {
+            require(address(rewardTokenFactory) != address(0) && rewardsVault.isAllowed(rewardToken), "reward token");
+            require(minHolderBalance <= TOTAL_SUPPLY / 100, "min balance"); // at most 1% of supply
+        }
+        token = _launch(name_, symbol_, metadataHash, fc, rewardToken, minHolderBalance);
 
         uint256 rest = msg.value - createFee;
         if (rest > 0) {
@@ -220,9 +261,12 @@ contract PandexLaunchpad {
         trxAmount += burnReserve[token];
         burnReserve[token] = 0;
 
+        bool rewards = isRewardToken[token];
         PandexToken(token).openTransfers();
+        if (rewards) IRewardToken(token).exclude(m);
         require(PandexToken(token).transfer(m, POOL_SUPPLY), "token to migrator");
         pool = IPandexMigrator(m).migrate{value: trxAmount}(token, c.creator, POOL_SUPPLY);
+        if (rewards) IRewardToken(token).exclude(pool);
         emit Migrated(token, pool, trxAmount, POOL_SUPPLY);
     }
 
@@ -239,9 +283,16 @@ contract PandexLaunchpad {
         creatorPot[token] = 0;
         FeeConfig memory fc = _feeConfig[token];
 
+        // Holder rewards first (TRX straight into the token for claiming, or to the vault for conversion).
+        uint256 toHolders = (pot * fc.holderBps) / BPS;
+        if (toHolders > 0) {
+            if (rewardTokenOf[token] == address(1)) IRewardToken(token).distributeTRX{value: toHolders}();
+            else rewardsVault.deposit{value: toHolders}(token);
+            emit HolderRewardsFunded(token, toHolders);
+        }
         // After graduation there is no curve to buy back on: the burn share goes to the wallets.
         uint256 toBurn = c.migrated ? 0 : (pot * fc.burnBps) / BPS;
-        uint256 toWallets = pot - toBurn;
+        uint256 toWallets = pot - toHolders - toBurn;
 
         if (toBurn > 0) {
             if (c.complete) burnReserve[token] += toBurn; // added to DEX liquidity at graduation
@@ -249,7 +300,7 @@ contract PandexLaunchpad {
         }
 
         if (toWallets > 0) {
-            uint256 walletBps = BPS - fc.burnBps; // sum of recipient bps
+            uint256 walletBps = BPS - fc.burnBps - fc.holderBps; // sum of recipient bps
             if (walletBps == 0) {
                 _payOrOwe(token, c.creator, toWallets); // 100%-burn token after graduation
             } else {
@@ -265,6 +316,12 @@ contract PandexLaunchpad {
             }
         }
         emit CreatorFeesDistributed(token, toWallets, toBurn);
+    }
+
+    /// @notice Add TRX to a token's creator pot (used by the migrator for post-graduation DEX fees).
+    function addCreatorFees(address token) external payable {
+        require(curves[token].creator != address(0), "unknown token");
+        creatorPot[token] += msg.value;
     }
 
     /// @notice Withdraw TRX that could not be pushed (e.g. recipient contract rejected TRX).
@@ -286,9 +343,13 @@ contract PandexLaunchpad {
     }
 
     // ---------------------------------------------------------------- views
-    function feeConfig(address token) external view returns (address[3] memory recipients, uint16[3] memory bps, uint16 burnBps) {
+    function feeConfig(address token)
+        external
+        view
+        returns (address[3] memory recipients, uint16[3] memory bps, uint16 burnBps, uint16 holderBps)
+    {
         FeeConfig memory fc = _feeConfig[token];
-        return (fc.recipients, fc.bps, fc.burnBps);
+        return (fc.recipients, fc.bps, fc.burnBps, fc.holderBps);
     }
 
     function quoteBuy(address token, uint256 trxIn) external view returns (uint256 tokensOut, uint256 fee, uint256 refund) {
@@ -329,14 +390,24 @@ contract PandexLaunchpad {
     }
 
     // ---------------------------------------------------------------- internals
-    function _launch(string calldata name_, string calldata symbol_, bytes32 metadataHash, FeeConfig memory fc)
-        internal
-        returns (address token)
-    {
+    function _launch(
+        string calldata name_,
+        string calldata symbol_,
+        bytes32 metadataHash,
+        FeeConfig memory fc,
+        address rewardToken,
+        uint256 minHolderBalance
+    ) internal returns (address token) {
         uint256 nameLen = bytes(name_).length;
         uint256 symLen = bytes(symbol_).length;
         require(nameLen > 0 && nameLen <= 32 && symLen > 0 && symLen <= 10, "name/symbol");
-        token = address(new PandexToken(name_, symbol_, TOTAL_SUPPLY));
+        if (fc.holderBps > 0) {
+            token = rewardTokenFactory.create(name_, symbol_, TOTAL_SUPPLY, rewardToken, minHolderBalance, address(rewardsVault));
+            isRewardToken[token] = true;
+            rewardTokenOf[token] = rewardToken == address(0) ? address(1) : rewardToken;
+        } else {
+            token = address(new PandexToken(name_, symbol_, TOTAL_SUPPLY));
+        }
         curves[token] = Curve({
             vTrx: uint128(virtualTrx),
             vToken: uint128(virtualToken),
@@ -352,25 +423,28 @@ contract PandexLaunchpad {
         protocolFees += createFee;
         emit TokenCreated(token, msg.sender, name_, symbol_, metadataHash);
         emit FeeConfigSet(token, fc.recipients, fc.bps, fc.burnBps);
+        if (fc.holderBps > 0) emit HolderRewardsSet(token, fc.holderBps, rewardToken, minHolderBalance);
     }
 
-    function _validateFeeConfig(address[] calldata recipients, uint16[] calldata recipientBps, uint16 burnBps)
+    function _validateFeeConfig(address[] calldata recipients, uint16[] calldata recipientBps, uint16 burnBps, uint16 holderBps)
         internal
         view
         returns (FeeConfig memory fc)
     {
         uint256 n = recipients.length;
         require(n == recipientBps.length && n <= MAX_RECIPIENTS, "fee config");
+        fc.holderBps = holderBps;
         if (n == 0) {
-            require(burnBps <= BPS, "fee config");
-            if (burnBps < BPS) {
+            require(uint256(burnBps) + holderBps <= BPS, "fee config");
+            uint256 rest = BPS - burnBps - holderBps;
+            if (rest > 0) {
                 fc.recipients[0] = msg.sender;
-                fc.bps[0] = uint16(BPS - burnBps);
+                fc.bps[0] = uint16(rest);
             }
             fc.burnBps = burnBps;
             return fc;
         }
-        uint256 sum = burnBps;
+        uint256 sum = uint256(burnBps) + holderBps;
         for (uint256 i = 0; i < n; i++) {
             address r = recipients[i];
             require(r != address(0) && r != address(this) && r != BURN_ADDRESS, "recipient");

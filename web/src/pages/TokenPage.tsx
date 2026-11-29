@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, type Token } from '../lib/api';
 import { useLiveFeed, useQuery } from '../lib/hooks';
@@ -117,6 +117,7 @@ export function TokenPage() {
               {t.migrated ? 'Graduated to SunSwap V3. Liquidity locked forever.' : 'When 800M tokens are sold, liquidity moves to a SunSwap V3 pool and is locked forever.'}
             </p>
           </Panel>
+          {t.rewards && <RewardsPanel token={t} onClaimed={reloadAll} />}
           <FeeRoutingPanel token={t} />
         </div>
       </div>
@@ -135,6 +136,7 @@ function FeeRoutingPanel({ token: t }: { token: Token }) {
     <Panel title="Creator fees">
       <div className="split-bar" style={{ marginBottom: 10 }}>
         {cfg.recipients.map((r, i) => <i key={r.address} style={{ width: r.bps / 100 + '%', background: ['#ff2338', '#ff6b7a', '#ffa3ad'][i] }} />)}
+        {t.rewards && <i style={{ width: t.rewards.holderBps / 100 + '%', background: '#ffd24a' }} />}
         {cfg.burnBps > 0 && <i style={{ width: cfg.burnBps / 100 + '%', background: '#5c5c68' }} />}
       </div>
       {cfg.recipients.map((r) => (
@@ -142,6 +144,7 @@ function FeeRoutingPanel({ token: t }: { token: Token }) {
           <Link to={`/u/${r.address}`}>{short(r.address)}</Link><span>{r.bps / 100}%</span>
         </div>
       ))}
+      {t.rewards && <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 12 }}><span>💎 holders ({t.rewards.rewardToken?.symbol ?? 'TRX'})</span><span>{t.rewards.holderBps / 100}%</span></div>}
       {cfg.burnBps > 0 && <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 12 }}><span>🔥 buyback & burn</span><span>{cfg.burnBps / 100}%</span></div>}
       <div className="row mono dim" style={{ justifyContent: 'space-between', fontSize: 12, marginTop: 8 }}>
         <span>Paid out</span><span>{t.creatorFeesPaidTrx.toLocaleString('en-US', { maximumFractionDigits: 2 })} TRX</span>
@@ -155,6 +158,46 @@ function FeeRoutingPanel({ token: t }: { token: Token }) {
         }}>Distribute accrued fees</button>
       )}
       {msg && <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>{msg}</p>}
+    </Panel>
+  );
+}
+
+function RewardsPanel({ token: t, onClaimed }: { token: Token; onClaimed: () => void }) {
+  const { address, connected } = useWallet();
+  const lp = useLaunchpad();
+  const [claimable, setClaimable] = useState<bigint | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const r = t.rewards!;
+  const sym = r.rewardToken?.symbol ?? 'TRX';
+  const dec = r.rewardToken?.decimals ?? 6;
+  const minTokens = Number(BigInt(r.minHolderBalance || '0') / 10n ** 18n);
+
+  const refresh = async () => {
+    if (!address) return setClaimable(null);
+    try { setClaimable(await lp.claimable(t.address, address)); } catch { setClaimable(null); }
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { refresh(); }, [address, t.address, t.trades]);
+
+  const fmt = (v: bigint) => (Number(v) / 10 ** dec).toLocaleString('en-US', { maximumFractionDigits: 6 });
+  return (
+    <Panel title="Holder rewards" right={<span className="chip chip-red">{r.holderBps / 100}% of creator fees</span>}>
+      <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 12 }}><span className="muted">Paid in</span><span>{sym}</span></div>
+      <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 12 }}><span className="muted">Min. holding</span><span>{minTokens.toLocaleString('en-US')} ${t.symbol}</span></div>
+      <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 12 }}><span className="muted">Funded so far</span><span>{r.fundedTrx.toLocaleString('en-US', { maximumFractionDigits: 2 })} TRX</span></div>
+      <div className="row" style={{ justifyContent: 'space-between', margin: '12px 0 8px' }}>
+        <span className="muted" style={{ fontSize: 12 }}>Your rewards</span>
+        <span className="mono up" style={{ fontSize: 18 }}>{claimable === null ? '—' : `${fmt(claimable)} ${sym}`}</span>
+      </div>
+      <button className="btn btn-red btn-block" disabled={!connected || busy || !claimable} onClick={async () => {
+        setBusy(true); setMsg('');
+        try { const id = await lp.claimRewards(t.address); await lp.waitTx(id); setMsg('Claimed ✓'); refresh(); onClaimed(); }
+        catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+        finally { setBusy(false); }
+      }}>{busy ? 'Confirm in wallet…' : `Claim ${sym}`}</button>
+      {msg && <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>{msg}</p>}
+      <p className="dim" style={{ fontSize: 11, marginBottom: 0 }}>Claiming costs a small network fee (~40k energy). Rewards are discretionary, not guaranteed, and give no claim on anything.</p>
     </Panel>
   );
 }

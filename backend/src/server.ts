@@ -78,10 +78,19 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
   // ------------------------------------------------------------ health / config
   app.get('/health', async () => ({ ok: true, indexedBlock: indexer?.cursor ?? null }));
 
+  const rewardTokens = [{ symbol: 'TRX', address: 'TRX', decimals: 6 }].concat(
+    config.REWARD_TOKENS.split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
+      const [symbol, address, decimals] = x.split(':');
+      return { symbol, address, decimals: Number(decimals ?? 6) };
+    }),
+  );
+  const rewardSymbol = (addr: unknown) => rewardTokens.find((t) => t.address === addr) ?? (addr ? { symbol: '?', address: String(addr), decimals: 6 } : null);
+
   app.get('/config', async () => ({
     launchpad: config.LAUNCHPAD_ADDRESS,
     trxUsd: config.TRX_USD,
     maxImageBytes: MAX_IMAGE_BYTES,
+    rewardTokens,
   }));
 
   // ------------------------------------------------------------ auth (sign in with TRON)
@@ -168,6 +177,9 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
       feeConfig: r.fee_config ? JSON.parse(String(r.fee_config)) : null,
       burned: r.burned,
       creatorFeesPaidTrx: r.creator_fees_paid_trx,
+      rewards: Number(r.holder_bps) > 0
+        ? { holderBps: r.holder_bps, rewardToken: rewardSymbol(r.reward_token), minHolderBalance: r.min_holder_balance, fundedTrx: r.rewards_funded_trx }
+        : null,
     };
   };
 

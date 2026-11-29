@@ -167,6 +167,18 @@ export class Indexer extends EventEmitter {
         db.prepare('UPDATE tokens SET fee_config = ? WHERE address = ?').run(JSON.stringify(cfg), token);
         return null;
       }
+      case 'HolderRewardsSet': {
+        const token = toBase58(a.token as string);
+        const rt = String(a.rewardToken).toLowerCase();
+        db.prepare('UPDATE tokens SET holder_bps = ?, reward_token = ?, min_holder_balance = ? WHERE address = ?').run(
+          Number(a.holderBps), /^0x0{40}$/.test(rt) ? 'TRX' : toBase58(rt), String(a.minHolderBalance), token);
+        return null;
+      }
+      case 'HolderRewardsFunded': {
+        const token = toBase58(a.token as string);
+        db.prepare('UPDATE tokens SET rewards_funded_trx = rewards_funded_trx + ? WHERE address = ?').run(Number(BigInt(String(a.trx))) / SUN, token);
+        return { type: 'rewards_funded', token, trx: String(a.trx), ts: ctx.ts };
+      }
       case 'BuybackBurn': {
         const token = toBase58(a.token as string);
         const row = db.prepare('SELECT burned FROM tokens WHERE address = ?').get(token) as { burned: string } | undefined;

@@ -6,6 +6,7 @@ import { compile, tronWeb, deploy, send } from '../scripts/lib.mjs';
 
 const NODE = process.env.TRON_NODE || 'http://127.0.0.1:9090';
 const SUN = 1_000_000n;
+const ZERO = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'; // zero address
 const E18 = 10n ** 18n;
 const CURVE_SUPPLY = 800_000_000n * E18;
 const deadline = () => Math.floor(Date.now() / 1000) + 600;
@@ -24,7 +25,7 @@ function createdToken(tw, r) {
 
 async function createToken(tw, name, value, minOut = 0) {
   const c = await tw.contract(A.PandexLaunchpad.abi, padAddr);
-  const r = await send(tw, c, 'createToken', [name, name.slice(0, 5).toUpperCase(), '0x' + '11'.repeat(32), [], [], 0, minOut, deadline()], { callValue: Number(value) });
+  const r = await send(tw, c, 'createToken', [name, name.slice(0, 5).toUpperCase(), '0x' + '11'.repeat(32), [], [], 0, 0, ZERO, 0, minOut, deadline()], { callValue: Number(value) });
   return { addr: createdToken(tw, r), receipt: r };
 }
 
@@ -36,7 +37,7 @@ before(async () => {
   bob = tronWeb(NODE, keys[2]);
   treasuryAddr = tronWeb(NODE, keys[3]).defaultAddress.base58;
   // vTrx 35,000 TRX, vToken 1.073B (graduates at ~102.5k TRX raised); 1% fee, 0.5% creator; 20 TRX create; 300 TRX migration
-  const d = await deploy(owner, A.PandexLaunchpad, [treasuryAddr, (35_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (300n * SUN).toString()], { userFeePercentage: 1 });
+  const d = await deploy(owner, A.PandexLaunchpad, [treasuryAddr, (35_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (300n * SUN).toString(), ZERO, ZERO], { userFeePercentage: 1 });
   padAddr = d.address;
   energy.push(['deploy launchpad', d.receipt.receipt.energy_usage_total]);
   pad = await owner.contract(A.PandexLaunchpad.abi, padAddr);
@@ -112,14 +113,14 @@ test('owner cannot set migrator twice; non-owner cannot pause', async () => {
 
 test('curve fills with partial-fill refund, trading closes, anyone graduates', async () => {
   // Local accounts hold 10,000 TRX each, so use a small-reserve launchpad to fill the curve.
-  const d = await deploy(owner, A.PandexLaunchpad, [treasuryAddr, (1_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (10n * SUN).toString()], { userFeePercentage: 1 });
+  const d = await deploy(owner, A.PandexLaunchpad, [treasuryAddr, (1_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (10n * SUN).toString(), ZERO, ZERO], { userFeePercentage: 1 });
   const small = d.address;
   const mig = await deploy(owner, A.MockMigrator, []);
   const so = await owner.contract(A.PandexLaunchpad.abi, small);
   await send(owner, so, 'setMigrator', [mig.address]);
 
   const sa = await alice.contract(A.PandexLaunchpad.abi, small);
-  const r0 = await send(alice, sa, 'createToken', ['Fill Me', 'FILL', '0x' + '22'.repeat(32), [], [], 0, 0, deadline()], { callValue: Number(20n * SUN) });
+  const r0 = await send(alice, sa, 'createToken', ['Fill Me', 'FILL', '0x' + '22'.repeat(32), [], [], 0, 0, ZERO, 0, 0, deadline()], { callValue: Number(20n * SUN) });
   const addr = createdToken(alice, r0);
 
   const sb = await bob.contract(A.PandexLaunchpad.abi, small);
@@ -169,7 +170,7 @@ test('fees: creator splits fees between wallets and buyback-and-burn', async () 
   const w2 = tronWeb(NODE, keys[4]).defaultAddress.base58;
   const pa = await alice.contract(A.PandexLaunchpad.abi, padAddr);
   // 50% w1, 30% w2, 20% buyback & burn
-  const r0 = await send(alice, pa, 'createToken', ['Split Panda', 'SPLIT', '0x' + '44'.repeat(32), [w1, w2], [5000, 3000], 2000, 0, deadline()], { callValue: Number(20n * SUN) });
+  const r0 = await send(alice, pa, 'createToken', ['Split Panda', 'SPLIT', '0x' + '44'.repeat(32), [w1, w2], [5000, 3000], 2000, 0, ZERO, 0, 0, deadline()], { callValue: Number(20n * SUN) });
   const addr = createdToken(alice, r0);
   const cfg = await pad.feeConfig(addr).call();
   assert.equal(Number(cfg.burnBps), 2000);
@@ -196,7 +197,7 @@ test('fees: invalid fee configs are rejected', async () => {
   const w1 = tronWeb(NODE, keys[3]).defaultAddress.base58;
   const w2 = tronWeb(NODE, keys[4]).defaultAddress.base58;
   const pa = await alice.contract(A.PandexLaunchpad.abi, padAddr);
-  const tryCfg = (r, b, burn) => send(alice, pa, 'createToken', ['Bad', 'BAD', '0x' + '55'.repeat(32), r, b, burn, 0, deadline()], { callValue: Number(20n * SUN) });
+  const tryCfg = (r, b, burn) => send(alice, pa, 'createToken', ['Bad', 'BAD', '0x' + '55'.repeat(32), r, b, burn, 0, ZERO, 0, 0, deadline()], { callValue: Number(20n * SUN) });
   await assert.rejects(tryCfg([w1], [9000], 0), /sum|REVERT/);            // does not add to 100%
   await assert.rejects(tryCfg([w1, w1], [5000, 5000], 0), /duplicate|REVERT/);
   await assert.rejects(tryCfg([w1, w2, alice.defaultAddress.base58, bob.defaultAddress.base58], [2500, 2500, 2500, 2500], 0), /fee config|REVERT/); // > 3

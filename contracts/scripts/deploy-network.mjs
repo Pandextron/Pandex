@@ -21,12 +21,14 @@ const NETWORKS = {
     virtualTrx: 500n, // TRX; curve fills with ~1.5k TRX on testnet
     createFee: 20n,
     migrationFee: 10n,
+    rewardTokens: [], // filled after checking which Nile tokens have SunSwap V3 WTRX pools
   },
   mainnet: {
     node: 'https://api.trongrid.io',
     v3Factory: 'TThJt8zaJzJMhCEScH7zWKnp5buVZqys9x', // SunSwap V3 factory (mainnet)
     wtrx: 'TNUC9Qb1rRpS5CbWLmNMxXBjyFoydXjWFR', // WTRX (mainnet)
     virtualTrx: null, createFee: null, migrationFee: null, // must be given explicitly
+    rewardTokens: [['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 500]], // USDT/WTRX (fee tier to confirm before mainnet)
   },
 };
 
@@ -49,10 +51,17 @@ const virtualToken = 1_073_000_000n * E18;
 const tw = tronWeb(process.env.TRON_NODE || net.node, key);
 console.log('deployer', tw.defaultAddress.base58, 'balance', Number(await tw.trx.getBalance(tw.defaultAddress.base58)) / 1e6, 'TRX');
 const A = compile();
-// Resume support: EXISTING_LAUNCHPAD + START_BLOCK skip the launchpad deployment (e.g. after a receipt timeout).
-const pad = process.env.EXISTING_LAUNCHPAD
-  ? { address: process.env.EXISTING_LAUNCHPAD, receipt: { blockNumber: Number(process.env.START_BLOCK) } }
-  : await deploy(tw, A.PandexLaunchpad, [treasury, virtualTrx.toString(), virtualToken.toString(), 100, 50, createFee.toString(), migrationFee.toString()], { userFeePercentage: 100 });
+const keeper = process.env.KEEPER || tw.defaultAddress.base58; // hot key that may only distribute/convert
+const vault = await deploy(tw, A.PandexRewards, [net.v3Factory, net.wtrx, keeper], { userFeePercentage: 100 });
+console.log('rewards vault', vault.address);
+const rfac = await deploy(tw, A.PandexRewardTokenFactory, [], { userFeePercentage: 100 });
+console.log('reward token factory', rfac.address);
+const pad = await deploy(tw, A.PandexLaunchpad, [treasury, virtualTrx.toString(), virtualToken.toString(), 100, 50, createFee.toString(), migrationFee.toString(), rfac.address, vault.address], { userFeePercentage: 100 });
+await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'setLaunchpad', [pad.address]);
+for (const [rt, fee] of net.rewardTokens ?? []) {
+  try { await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'allowRewardToken', [rt, fee]); console.log('allowed reward token', rt, fee); }
+  catch (e) { console.log('skip reward token', rt, e.message); }
+}
 console.log('launchpad', pad.address);
 const mig = await deploy(tw, A.PandexV3Migrator, [pad.address, net.v3Factory, net.wtrx, treasury], { userFeePercentage: 100 });
 console.log('migrator', mig.address);
@@ -60,6 +69,7 @@ await send(tw, await tw.contract(A.PandexLaunchpad.abi, pad.address), 'setMigrat
 
 const out = {
   network: name, node: net.node, launchpad: pad.address, migrator: mig.address, startBlock: pad.receipt.blockNumber,
+  rewardsVault: vault.address, rewardTokenFactory: rfac.address, keeper,
   v3Factory: net.v3Factory, wtrx: net.wtrx, treasury, deployer: tw.defaultAddress.base58,
   params: { virtualTrx: String(virtualTrx), virtualToken: String(virtualToken), feeBps: 100, creatorBps: 50, createFee: String(createFee), migrationFee: String(migrationFee) },
   deployedAt: new Date().toISOString(),

@@ -5,6 +5,7 @@ import { openDb } from './db.js';
 import { Indexer } from './indexer.js';
 import { TronClient, launchpadAbi } from './chain.js';
 import { buildApp } from './server.js';
+import { Keeper } from './keeper.js';
 
 async function main() {
   const config = loadConfig();
@@ -36,9 +37,13 @@ async function main() {
 
   await app.listen({ port: config.PORT, host: config.HOST });
   void indexer.start();
+  const keeper = config.KEEPER_KEY ? new Keeper(db, config, (msg, extra) => app.log.info(extra ?? {}, msg)) : null;
+  keeper?.start();
+  if (!keeper) app.log.info('keeper disabled (no KEEPER_KEY)');
 
   const shutdown = async () => {
     indexer.stop();
+    keeper?.stop();
     await app.close();
     db.close();
     process.exit(0);

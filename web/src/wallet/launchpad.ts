@@ -87,10 +87,10 @@ export function useLaunchpad() {
    */
   const createToken = useCallback(
     (name: string, symbol: string, metadataHash: string, createFeeTrx: number, initialBuyTrx = 0, fees?: FeeRouting) => {
-      const f = fees ?? { recipients: [], burnBps: 0 };
+      const f: FeeRouting = fees ?? { recipients: [], burnBps: 0 };
       validateFeeRouting(f);
       return call(
-        'createToken(string,string,bytes32,address[],uint16[],uint16,uint256,uint256)',
+        'createToken(string,string,bytes32,address[],uint16[],uint16,uint16,address,uint256,uint256,uint256)',
         [
           { type: 'string', value: name },
           { type: 'string', value: symbol },
@@ -98,6 +98,9 @@ export function useLaunchpad() {
           { type: 'address[]', value: f.recipients.map((r) => r.address) },
           { type: 'uint16[]', value: f.recipients.map((r) => r.bps) },
           { type: 'uint16', value: f.burnBps },
+          { type: 'uint16', value: f.holderBps ?? 0 },
+          { type: 'address', value: f.rewardToken && f.rewardToken !== 'TRX' ? f.rewardToken : ZERO_ADDRESS },
+          { type: 'uint256', value: ((BigInt(Math.floor(f.minHolderTokens ?? 0)) * 10n ** 18n)).toString() },
           { type: 'uint256', value: 0 },
           { type: 'uint256', value: deadline() },
         ],
@@ -161,19 +164,53 @@ export function useLaunchpad() {
     [tw],
   );
 
-  return { quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, tokenBalance, trxBalance, waitTx, tw };
+  /** Holder rewards waiting for `holder` (raw units of the reward token). */
+  const claimable = useCallback(
+    async (token: string, holder: string) => {
+      const r = await tw.transactionBuilder.triggerConstantContract(token, 'claimable(address)', {}, [{ type: 'address', value: holder }], holder);
+      const hex = r.constant_result?.[0];
+      return hex ? BigInt('0x' + hex) : 0n;
+    },
+    [tw],
+  );
+
+  const claimRewards = useCallback(
+    async (token: string) => {
+      if (!address) throw new Error('Connect a wallet first');
+      const { transaction, result } = await tw.transactionBuilder.triggerSmartContract(token, 'claim()', { feeLimit: FEE_LIMIT }, [], address);
+      if (!result?.result) throw new Error('Could not build transaction');
+      const signed = await signTransaction(transaction);
+      const sent = await tw.trx.sendRawTransaction(signed);
+      if (!sent.result) throw new Error('Broadcast failed');
+      return sent.txid as string;
+    },
+    [address, signTransaction, tw],
+  );
+
+  return { quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, tokenBalance, trxBalance, waitTx, claimable, claimRewards, tw };
 }
+
+const ZERO_ADDRESS = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb';
 
 export interface FeeRouting {
   recipients: { address: string; bps: number }[];
   burnBps: number;
+  /** Share of creator fees paid to holders (bps). 0 = standard token. */
+  holderBps?: number;
+  /** 'TRX' or an allowlisted reward token address. */
+  rewardToken?: string;
+  /** Whole tokens a holder needs to earn rewards (max 10,000,000 = 1% of supply). */
+  minHolderTokens?: number;
 }
 
 /** Mirrors the contract's checks so users see errors before signing. */
 export function validateFeeRouting(f: FeeRouting) {
   if (f.recipients.length > 3) throw new Error('Up to 3 fee recipients');
   const seen = new Set<string>();
-  let sum = f.burnBps;
+  const holderBps = f.holderBps ?? 0;
+  if (holderBps < 0 || holderBps > 10_000) throw new Error('Holder rewards must be 0-100%');
+  if (holderBps > 0 && (f.minHolderTokens ?? 0) > 10_000_000) throw new Error('Minimum holding can be at most 10,000,000 tokens (1%)');
+  let sum = f.burnBps + holderBps;
   for (const r of f.recipients) {
     if (!TronWeb.isAddress(r.address)) throw new Error(`Invalid address: ${r.address}`);
     if (r.address === config.launchpad) throw new Error('Recipient cannot be the launchpad');
@@ -183,7 +220,7 @@ export function validateFeeRouting(f: FeeRouting) {
     sum += r.bps;
   }
   if (f.recipients.length > 0 && sum !== 10_000) throw new Error('Fee shares must add up to 100%');
-  if (f.recipients.length === 0 && (f.burnBps < 0 || f.burnBps > 10_000)) throw new Error('Burn share must be 0-100%');
+  if (f.recipients.length === 0 && (f.burnBps < 0 || f.burnBps + holderBps > 10_000)) throw new Error('Burn + holder shares must be 0-100%');
 }
 
 /** Apply slippage tolerance (e.g. 0.02 = 2%) to a quoted output. */

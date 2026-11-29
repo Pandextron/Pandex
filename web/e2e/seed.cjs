@@ -10,6 +10,7 @@ const dep = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const imgDir = process.argv[3];
 const TOKEN_ABI = JSON.parse(fs.readFileSync(path.join(__dirname, '../../contracts/build/PandexToken.json'), 'utf8')).abi;
 const SUN = 1_000_000;
+const ZERO = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'; // zero address (no holder rewards)
 const dl = () => Math.floor(Date.now() / 1000) + 600;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -60,7 +61,7 @@ async function tx(tw, p) {
     // launch (token 1 routes fees: 70% creator, 10% partner, 20% burn)
     const pad = await creator.contract().at(dep.launchpad);
     const routing = i === 1 ? [[address, wallets[8].defaultAddress.base58], [7000, 1000], 2000] : [[], [], 0];
-    const info = await tx(creator, pad.createToken(t.name, t.symbol, meta.metadataHash, ...routing, 0, dl()).send({ callValue: 20 * SUN + 500 * SUN, feeLimit: 1e9 }));
+    const info = await tx(creator, pad.createToken(t.name, t.symbol, meta.metadataHash, ...routing, 0, ZERO, 0, 0, dl()).send({ callValue: 20 * SUN + 500 * SUN, feeLimit: 1e9 }));
     const tokenAddr = creator.address.fromHex('41' + info.log.find((l) => l.topics[0] === topic).topics[1].slice(24));
     console.log(`${t.symbol} ${tokenAddr}`);
 

@@ -29,6 +29,16 @@ const schema = z.object({
   /** Trust X-Forwarded-For only behind a known proxy/CDN. */
   TRUST_PROXY: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   TRX_USD: z.coerce.number().positive().default(0.2995),
+  /** Reward tokens offered in the create form (must also be allowlisted in PandexRewards): SYMBOL:address:decimals,... */
+  REWARD_TOKENS: z.string().default(''),
+  // ---- keeper (optional): a hot key that can only trigger distributions, conversions and pool pre-creation
+  KEEPER_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
+  MIGRATOR_ADDRESS: z.string().optional(),
+  REWARDS_VAULT_ADDRESS: z.string().optional(),
+  KEEPER_INTERVAL_MS: z.coerce.number().int().min(10_000).default(300_000),
+  KEEPER_DISTRIBUTE_MIN_TRX: z.coerce.number().nonnegative().default(20),
+  KEEPER_CONVERT_MIN_TRX: z.coerce.number().nonnegative().default(50),
+  KEEPER_PRECREATE_PROGRESS: z.coerce.number().min(0).max(1).default(0.8),
 });
 
 export type Config = z.infer<typeof schema>;

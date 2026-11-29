@@ -34,7 +34,15 @@ export interface Token {
   feeConfig: { recipients: { address: string; bps: number }[]; burnBps: number } | null;
   burned: string;
   creatorFeesPaidTrx: number;
+  rewards: {
+    holderBps: number;
+    rewardToken: RewardTokenInfo | null;
+    minHolderBalance: string;
+    fundedTrx: number;
+  } | null;
 }
+
+export interface RewardTokenInfo { symbol: string; address: string; decimals: number }
 
 export interface Trade {
   txId: string;
@@ -49,7 +57,7 @@ export interface Trade {
 
 export interface Candle { t: number; o: number; h: number; l: number; c: number; v: number }
 export interface Holder { holder: string; amount: string; isCurve: boolean }
-export interface AppConfig { launchpad: string; trxUsd: number; maxImageBytes: number }
+export interface AppConfig { launchpad: string; trxUsd: number; maxImageBytes: number; rewardTokens: RewardTokenInfo[] }
 
 export class ApiError extends Error {
   status: number;

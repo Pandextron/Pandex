@@ -38,7 +38,3 @@ interface IERC20Min {
     function balanceOf(address) external view returns (uint256);
     function transfer(address, uint256) external returns (bool);
 }
-
-interface ILaunchpadFeeConfig {
-    function feeConfig(address token) external view returns (address[3] memory recipients, uint16[3] memory bps, uint16 burnBps);
-}
