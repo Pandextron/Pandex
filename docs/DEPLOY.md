@@ -1,9 +1,10 @@
 # Deploying Pandex to the Nile testnet + GitHub Pages
 
-> **Live on Nile (2026-11-29):** launchpad `TR8E25iHMM42pDwpEVb2gsZsP7Ay3PdkNF`, migrator `TFHVRDjB4QkS56JqMbd2u8wJov8u31dcZG`,
-> start block `73139064` (details in `contracts/deployments/nile.json`). Smoke-tested on Nile: create, buy, sell,
-> fee distribution with buyback-burn; backend indexes it.
-> Note: in sandboxes behind an HTTPS proxy, run the backend with `NODE_USE_ENV_PROXY=1` (Node's built-in fetch ignores proxy env otherwise).
+> **Live on Nile (v2, 2026-11-29, with holder rewards):** launchpad `TGEWJV6n3s7WS425iWFiYV5bdxqjwWjJxf`,
+> migrator `TDm8JUvKmw7Pyf63a526riMtVaUrhE1SQm`, rewards vault `TZ6xRE7FRJoiSm533CnLtbTFTnphQjuxHf`, start block `73145783`
+> (all in `contracts/deployments/nile.json`; the first deployment is kept in `nile-v1.json`).
+> Reward tokens allowed on Nile: USDT `TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf` (0.05% pool), SUN `TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt` (0.3% pool).
+> In sandboxes behind an HTTPS proxy, run the backend with `NODE_USE_ENV_PROXY=1`.
 
 ## 1. Fund the testnet deployer
 Deployer (Nile only, key kept outside the repo): **`TBmD6EKtjrkKZu21or3MQCFyFudowqRd1E`**
@@ -25,6 +26,7 @@ On your computer (or a small server):
 ```bash
 cd backend && npm ci && (cd ../contracts && npm ci && npm run compile)
 TRON_NODE=https://nile.trongrid.io LAUNCHPAD_ADDRESS=<launchpad> START_BLOCK=<startBlock> \
+REWARD_TOKENS=USDT:TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf:6,SUN:TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt:18 \
 SESSION_SECRET=$(openssl rand -hex 32) CORS_ORIGINS=https://pandextron.github.io,http://localhost:5173 \
 BLOCKED_COUNTRIES= npm start
 ```

@@ -21,7 +21,8 @@ const NETWORKS = {
     virtualTrx: 500n, // TRX; curve fills with ~1.5k TRX on testnet
     createFee: 20n,
     migrationFee: 10n,
-    rewardTokens: [], // filled after checking which Nile tokens have SunSwap V3 WTRX pools
+    // Nile tokens with SunSwap V3 WTRX pools (tier with the most liquidity, checked 2026-11-29)
+    rewardTokens: [['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 500], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 3000]], // USDT, SUN
   },
   mainnet: {
     node: 'https://api.trongrid.io',
