@@ -49,7 +49,7 @@ export const metadataFields = z.object({
 }).superRefine((v, ctx) => {
   for (const key of ['name', 'symbol', 'description'] as const) {
     const msg = noPromises(key)(v[key] ?? '');
-    if (msg !== true) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: msg });
+    if (msg !== true) ctx.addIssue({ code: 'custom', path: [key], message: msg });
   }
 });
 export type MetadataFields = z.infer<typeof metadataFields>;
