@@ -14,7 +14,8 @@ const schema = z.object({
   /** Only index blocks the network has solidified (irreversible). */
   INDEX_SOLIDIFIED_ONLY: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
   POLL_MS: z.coerce.number().int().min(200).default(1500),
-  DB_PATH: z.string().default('./data/pandex.db'),
+  /** Default: one database per launchpad address, so switching deployments never mixes data. */
+  DB_PATH: z.string().optional(),
   UPLOAD_DIR: z.string().default('./data/uploads'),
   /** HMAC secret for session tokens. Must be long and random in production. */
   SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters'),
@@ -41,7 +42,7 @@ const schema = z.object({
   KEEPER_PRECREATE_PROGRESS: z.coerce.number().min(0).max(1).default(0.8),
 });
 
-export type Config = z.infer<typeof schema>;
+export type Config = z.infer<typeof schema> & { DB_PATH: string };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = schema.safeParse(env);
@@ -49,5 +50,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const msg = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error('Invalid configuration:\n' + msg);
   }
-  return parsed.data;
+  return { ...parsed.data, DB_PATH: parsed.data.DB_PATH ?? `./data/pandex-${parsed.data.LAUNCHPAD_ADDRESS}.db` };
 }

@@ -10,6 +10,13 @@ import { Keeper } from './keeper.js';
 async function main() {
   const config = loadConfig();
   const db = openDb(config.DB_PATH);
+  // Guard: a database belongs to exactly one launchpad deployment.
+  const { getMeta, setMeta } = await import('./db.js');
+  const stored = getMeta(db, 'launchpad');
+  if (stored && stored !== config.LAUNCHPAD_ADDRESS) {
+    throw new Error(`Database ${config.DB_PATH} belongs to launchpad ${stored}, not ${config.LAUNCHPAD_ADDRESS}. Use another DB_PATH.`);
+  }
+  setMeta(db, 'launchpad', config.LAUNCHPAD_ADDRESS);
   const client = new TronClient(config.TRON_NODE, config.TRONGRID_API_KEY);
 
   // Read immutable curve parameters from the launchpad contract.

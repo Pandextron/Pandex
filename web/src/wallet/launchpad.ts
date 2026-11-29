@@ -49,7 +49,7 @@ export function useLaunchpad() {
         config.launchpad,
       );
       const hex = r.constant_result?.[0];
-      if (!hex) throw new Error('quote failed');
+      if (!hex || (r as { result?: { result?: boolean } }).result?.result === false) throw new Error(explainRevert(hex));
       return { tokensOut: BigInt('0x' + hex.slice(0, 64)), fee: BigInt('0x' + hex.slice(64, 128)), refund: BigInt('0x' + hex.slice(128, 192)) };
     },
     [tw],
@@ -129,7 +129,7 @@ export function useLaunchpad() {
         config.launchpad,
       );
       const hex = r.constant_result?.[0];
-      if (!hex) throw new Error('quote failed');
+      if (!hex || (r as { result?: { result?: boolean } }).result?.result === false) throw new Error(explainRevert(hex));
       return { trxOut: BigInt('0x' + hex.slice(0, 64)), fee: BigInt('0x' + hex.slice(64, 128)) };
     },
     [tw],
@@ -226,4 +226,27 @@ export function validateFeeRouting(f: FeeRouting) {
 /** Apply slippage tolerance (e.g. 0.02 = 2%) to a quoted output. */
 export function withSlippage(amount: bigint, tolerance: number): bigint {
   return (amount * BigInt(Math.floor((1 - tolerance) * 10_000))) / 10_000n;
+}
+
+/** Turn a contract revert into a message people understand. */
+export function explainRevert(hex?: string): string {
+  let reason = '';
+  if (hex && hex.startsWith('08c379a0')) {
+    try {
+      const len = parseInt(hex.slice(8 + 64, 8 + 128), 16);
+      const bytes = hex.slice(8 + 128, 8 + 128 + len * 2).match(/../g) ?? [];
+      reason = decodeURIComponent(bytes.map((b) => '%' + b).join(''));
+    } catch { /* ignore */ }
+  }
+  const map: Record<string, string> = {
+    'unavailable': 'This token is not on the current Pandex launchpad (or its curve is complete).',
+    'unknown token': 'This token is not on the current Pandex launchpad.',
+    'curve complete': 'The bonding curve is complete. Trading moves to SunSwap after graduation.',
+    'slippage': 'Price moved more than your max slippage. Try again or raise slippage.',
+    'expired': 'The transaction took too long. Please try again.',
+    'create fee': 'Not enough TRX for the launch fee.',
+    'paused': 'New launches are temporarily paused.',
+    'nothing to claim': 'Nothing to claim yet.',
+  };
+  return map[reason] ?? (reason ? `Transaction would fail: ${reason}` : 'Transaction would fail (the contract rejected it).');
 }
