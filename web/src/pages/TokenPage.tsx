@@ -1,0 +1,160 @@
+import { useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api, type Token } from '../lib/api';
+import { useLiveFeed, useQuery } from '../lib/hooks';
+import { ago, pct, short, tinyPrice, tokens, trx, usd } from '../lib/format';
+import { PriceChart } from '../components/Chart';
+import { TradePanel } from '../components/TradePanel';
+import { Copy, Empty, Panel, Progress, TokenImage } from '../components/ui';
+import { useLaunchpad } from '../wallet/launchpad';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { useWallet } from '@tronweb3/tronwallet-adapter-react-hooks';
+
+const INTERVALS = ['1m', '5m', '15m', '1h', '4h', '1d'];
+
+export function TokenPage() {
+  const { address = '' } = useParams();
+  const [interval, setIv] = useState('5m');
+  const [tab, setTab] = useState<'trades' | 'holders'>('trades');
+  const tok = useQuery((s) => api.token(address, s), [address], 20_000);
+  const trades = useQuery((s) => api.trades(address, s), [address], 20_000);
+  const candles = useQuery((s) => api.candles(address, interval, s), [address, interval], 30_000);
+  const holders = useQuery((s) => api.holders(address, s), [address], 30_000);
+  const reloadAll = () => { tok.reload(); trades.reload(); candles.reload(); holders.reload(); };
+  useLiveFeed((e) => { if (e.token === address) reloadAll(); });
+
+  if (tok.error && !tok.data) return <div className="shell"><Empty title="Token not found">{tok.error}</Empty></div>;
+  const t = tok.data && 'address' in tok.data ? tok.data : null;
+  if (!t) return <div className="shell"><div className="facet" style={{ height: 300, marginTop: 20, opacity: 0.4 }} /></div>;
+  const links = t.metadata?.links;
+  const raised = Number(t.realTrx ?? 0) / 1e6;
+
+  return (
+    <div className="shell">
+      <div className="token-layout">
+        <div style={{ display: 'grid', gap: 16, minWidth: 0 }}>
+          <section className="facet token-head">
+            <TokenImage src={t.image} alt={t.name} size="lg" />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                <h1>{t.name}</h1>
+                <span className="mono" style={{ color: 'var(--red-hot)', fontSize: 16 }}>${t.symbol}</span>
+                {t.migrated && <span className="chip chip-red">GRADUATED · LP LOCKED</span>}
+              </div>
+              <div className="row" style={{ flexWrap: 'wrap', marginTop: 8 }}>
+                <Copy text={t.address} label={short(t.address, 6)} />
+                <Link className="chip" to={`/u/${t.creator}`}>creator {short(t.creator)}</Link>
+                {links?.website && <a className="chip" href={links.website} target="_blank" rel="noreferrer noopener">web ↗</a>}
+                {links?.twitter && <a className="chip" href={links.twitter} target="_blank" rel="noreferrer noopener">X ↗</a>}
+                {links?.telegram && <a className="chip" href={links.telegram} target="_blank" rel="noreferrer noopener">TG ↗</a>}
+              </div>
+              {t.metadata?.description && <p className="muted" style={{ margin: '10px 0 0' }}>{t.metadata.description}</p>}
+            </div>
+          </section>
+
+          <div className="stat-row">
+            <div className="stat"><small>Market cap</small><b>{usd(t.mcapUsd)}</b></div>
+            <div className="stat"><small>Price (TRX)</small><b>{tinyPrice(t.priceTrx)}</b></div>
+            <div className="stat"><small>Volume</small><b>{t.volumeTrx.toLocaleString('en-US', { maximumFractionDigits: 0 })} TRX</b></div>
+            <div className="stat"><small>Trades</small><b>{t.trades}</b></div>
+          </div>
+
+          <Panel title="Chart" right={
+            <div className="tabs">
+              {INTERVALS.map((i) => <button key={i} className={'tab' + (interval === i ? ' on' : '')} onClick={() => setIv(i)}>{i}</button>)}
+            </div>
+          }>
+            {candles.data && candles.data.items.length > 0 ? <ErrorBoundary fallback={<Empty title="Chart unavailable" />}><PriceChart candles={candles.data.items} /></ErrorBoundary> : <Empty title="No trades yet">The first buy draws the first candle.</Empty>}
+          </Panel>
+
+          <Panel>
+            <div className="tabs" style={{ marginBottom: 12 }}>
+              <button className={'tab' + (tab === 'trades' ? ' on' : '')} onClick={() => setTab('trades')}>Trades</button>
+              <button className={'tab' + (tab === 'holders' ? ' on' : '')} onClick={() => setTab('holders')}>Holders</button>
+            </div>
+            {tab === 'trades' ? (
+              <table className="list">
+                <thead><tr><th>Account</th><th>Type</th><th>TRX</th><th>${t.symbol}</th><th>Age</th></tr></thead>
+                <tbody>
+                  {(trades.data?.items ?? []).map((x) => (
+                    <tr key={x.txId + x.ts}>
+                      <td><Link to={`/u/${x.trader}`}>{short(x.trader)}</Link></td>
+                      <td className={x.isBuy ? 'up' : 'down'}>{x.isBuy ? 'BUY' : 'SELL'}</td>
+                      <td>{trx(x.trx)}</td>
+                      <td>{tokens(x.tokens)}</td>
+                      <td className="dim">{ago(x.ts)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <table className="list">
+                <thead><tr><th>#</th><th>Holder</th><th>Amount</th><th>Share</th></tr></thead>
+                <tbody>
+                  {(holders.data?.items ?? []).map((h, i) => (
+                    <tr key={h.holder}>
+                      <td className="dim">{i + 1}</td>
+                      <td>{h.isCurve ? <span className="chip chip-red">BONDING CURVE</span> : /dead$/i.test(h.holder) || h.holder === 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb' ? <span className="chip">BURNED</span> : <Link to={`/u/${h.holder}`}>{short(h.holder)}</Link>}</td>
+                      <td>{tokens(h.amount)}</td>
+                      <td>{(Number(BigInt(h.amount) / 10n ** 15n) / 1e9 * 100).toFixed(2)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </Panel>
+        </div>
+
+        <div style={{ display: 'grid', gap: 16, alignContent: 'start' }}>
+          <TradePanel token={t} onTraded={reloadAll} />
+          <Panel title="Bonding curve">
+            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+              <span className="mono up" style={{ fontSize: 18 }}>{pct(t.migrated ? 1 : t.progress)}</span>
+              <span className="muted mono" style={{ fontSize: 12 }}>{raised.toLocaleString('en-US', { maximumFractionDigits: 0 })} TRX in curve</span>
+            </div>
+            <Progress value={t.migrated ? 1 : t.progress} done={t.migrated} />
+            <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>
+              {t.migrated ? 'Graduated to SunSwap V3. Liquidity locked forever.' : 'When 800M tokens are sold, liquidity moves to a SunSwap V3 pool and is locked forever.'}
+            </p>
+          </Panel>
+          <FeeRoutingPanel token={t} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FeeRoutingPanel({ token: t }: { token: Token }) {
+  const { connected } = useWallet();
+  const lp = useLaunchpad();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const cfg = t.feeConfig;
+  if (!cfg) return null;
+  return (
+    <Panel title="Creator fees">
+      <div className="split-bar" style={{ marginBottom: 10 }}>
+        {cfg.recipients.map((r, i) => <i key={r.address} style={{ width: r.bps / 100 + '%', background: ['#ff2338', '#ff6b7a', '#ffa3ad'][i] }} />)}
+        {cfg.burnBps > 0 && <i style={{ width: cfg.burnBps / 100 + '%', background: '#5c5c68' }} />}
+      </div>
+      {cfg.recipients.map((r) => (
+        <div key={r.address} className="row mono" style={{ justifyContent: 'space-between', fontSize: 12 }}>
+          <Link to={`/u/${r.address}`}>{short(r.address)}</Link><span>{r.bps / 100}%</span>
+        </div>
+      ))}
+      {cfg.burnBps > 0 && <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 12 }}><span>🔥 buyback & burn</span><span>{cfg.burnBps / 100}%</span></div>}
+      <div className="row mono dim" style={{ justifyContent: 'space-between', fontSize: 12, marginTop: 8 }}>
+        <span>Paid out</span><span>{t.creatorFeesPaidTrx.toLocaleString('en-US', { maximumFractionDigits: 2 })} TRX</span>
+      </div>
+      {!t.migrated && (
+        <button className="btn btn-sm btn-block" style={{ marginTop: 10 }} disabled={!connected || busy} onClick={async () => {
+          setBusy(true); setMsg('');
+          try { const id = await lp.distributeCreatorFees(t.address); await lp.waitTx(id); setMsg('Distributed ✓'); }
+          catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+          finally { setBusy(false); }
+        }}>Distribute accrued fees</button>
+      )}
+      {msg && <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>{msg}</p>}
+    </Panel>
+  );
+}

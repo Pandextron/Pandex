@@ -1,6 +1,6 @@
-// Browser e2e with a simulated TronLink wallet (keys stay in Node; the page only gets signing callbacks).
-// Needs: local node (tronbox/tre), backend on :8787, `vite` dev server on :5173 with VITE_LAUNCHPAD set.
-//   node e2e/browser.cjs <launchpadAddress>
+// Browser e2e through the real UI with a simulated TronLink (keys stay in Node; the page only gets signing callbacks).
+// Needs: local node (tronbox/tre), backend on :8787, vite dev server on :5173 configured for the local launchpad.
+//   node e2e/browser.cjs <imagePath>
 const { chromium } = require('playwright');
 const path = require('node:path');
 const { TronWeb } = require(path.join(__dirname, '../node_modules/tronweb'));
@@ -8,74 +8,63 @@ const { TronWeb } = require(path.join(__dirname, '../node_modules/tronweb'));
 const NODE = 'http://127.0.0.1:9090';
 const API = 'http://127.0.0.1:8787';
 const APP = 'http://localhost:5173/';
-const LAUNCHPAD = process.argv[2];
+const IMAGE = process.argv[2];
 
 (async () => {
   const keys = (await (await fetch(NODE + '/admin/accounts-json')).json()).privateKeys;
-  const user = new TronWeb({ fullHost: NODE, privateKey: keys[1] });
-  const creator = new TronWeb({ fullHost: NODE, privateKey: keys[2] });
+  const user = new TronWeb({ fullHost: NODE, privateKey: keys[9] });
   const address = user.defaultAddress.base58;
-
-  // Create a token to trade (as another account) directly on-chain.
-  const pad = await creator.contract().at(LAUNCHPAD);
-  const txid = await pad.createToken('Browser Panda', 'BPANDA', '0x' + '33'.repeat(32), 0, Math.floor(Date.now() / 1000) + 600).send({ callValue: 20_000_000, feeLimit: 1e9 });
-  let info;
-  for (let i = 0; i < 40 && !info?.id; i++) { info = await creator.trx.getTransactionInfo(txid); await new Promise((r) => setTimeout(r, 300)); }
-  const topic = creator.sha3('TokenCreated(address,address,string,string,bytes32)').slice(2);
-  const tokenAddr = creator.address.fromHex('41' + info.log.find((l) => l.topics[0] === topic).topics[1].slice(24));
-  console.log('token for browser test:', tokenAddr);
-
   const browser = await chromium.launch();
-  const page = await browser.newPage({ deviceScaleFactor: 1, viewport: { width: 1100, height: 900 } });
-  page.on('console', (m) => { if (m.type() === 'error') console.log('[page error]', m.text()); });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+  page.on('console', (m) => { if (m.type() === 'error') console.log('[console]', m.text().slice(0, 500)); });
   await page.exposeFunction('__signMsg', (m) => user.trx.signMessageV2(m));
   await page.exposeFunction('__signTx', (tx) => user.trx.sign(tx));
   await page.addInitScript(({ address, hex, node }) => {
-    const tronWeb = {
-      ready: true,
-      defaultAddress: { base58: address, hex },
-      fullNode: { host: node }, solidityNode: { host: node }, eventServer: { host: node },
-      trx: { sign: (tx) => window.__signTx(tx), signMessageV2: (m) => window.__signMsg(m) },
-    };
-    const listeners = {};
-    window.tron = {
-      isTronLink: true,
-      tronWeb,
-      request: async ({ method }) => {
-        if (method === 'eth_requestAccounts' || method === 'tron_requestAccounts') return [address];
-        if (method === 'eth_chainId' || method === 'tron_chainId') return '0xcd8690dc';
-        return null;
-      },
-      on: (e, f) => { (listeners[e] = listeners[e] || []).push(f); },
-      removeListener: () => {},
-    };
+    const tronWeb = { ready: true, defaultAddress: { base58: address, hex }, fullNode: { host: node }, solidityNode: { host: node }, eventServer: { host: node }, trx: { sign: (tx) => window.__signTx(tx), signMessageV2: (m) => window.__signMsg(m) } };
+    window.tron = { isTronLink: true, tronWeb, request: async ({ method }) => (/requestAccounts/.test(method) ? [address] : method.includes('chainId') ? '0xcd8690dc' : null), on: () => {}, removeListener: () => {} };
   }, { address, hex: user.defaultAddress.hex, node: NODE });
 
-  await page.goto(APP);
-  await page.getByRole('button', { name: /select wallet|connect/i }).first().click();
+  // 1. connect
+  await page.goto(APP + '#/create');
+  await page.getByRole('button', { name: /select wallet/i }).click();
   await page.getByText('TronLink', { exact: false }).first().click();
-  await page.waitForFunction((a) => document.body.innerText.includes(a), address, { timeout: 15000 });
-  console.log('✓ wallet connected in UI:', address);
+  await page.waitForFunction(() => !document.body.innerText.includes('Connect wallet to launch'), null, { timeout: 15000 });
+  console.log('✓ wallet connected');
 
-  await page.getByRole('button', { name: 'Sign in with wallet' }).click();
-  await page.waitForSelector('text=Signed in as', { timeout: 15000 });
-  console.log('✓ signed in (backend verified the wallet signature)');
+  // 2. launch through the Create page (sign-in, metadata upload, createToken with 20% buyback & burn + first buy)
+  await page.locator('input[type=file]').setInputFiles(IMAGE);
+  await page.getByPlaceholder('Red Panda').fill('UI Test Panda');
+  await page.getByPlaceholder('RPANDA').fill('UITEST');
+  await page.getByPlaceholder('What is it? Why will it go up?').fill('Launched by the browser e2e test');
+  await page.getByPlaceholder('https://x.com/…').fill('https://x.com/pandex');
+  await page.locator('input.slider').fill('20');
+  await page.getByPlaceholder('0', { exact: true }).fill('300');
+  await page.getByRole('button', { name: /Launch for/ }).click();
+  await page.waitForURL(/#\/t\/T/, { timeout: 60000 });
+  const tokenAddr = page.url().split('/t/')[1];
+  console.log('✓ launched via UI:', tokenAddr);
 
-  await page.getByPlaceholder('Token address (T…)').fill(tokenAddr);
-  await page.getByPlaceholder('TRX').fill('25');
-  await page.getByRole('button', { name: /Quote & buy/ }).click();
-  await page.waitForSelector('text=buy sent:', { timeout: 20000 });
-  console.log('✓ buy signed by wallet and broadcast');
-  await page.screenshot({ path: path.join(__dirname, 'dev-panel.png') });
+  // 3. buy through the trade panel
+  await page.getByRole('button', { name: '500 TRX' }).click({ timeout: 15000 });
+  await page.getByRole('button', { name: /^Buy \$UITEST/ }).click();
+  await page.waitForSelector('text=Bought ✓', { timeout: 60000 });
+  console.log('✓ bought via trade panel');
 
-  // Backend should index the trade (solidified blocks).
+  // 4. backend sees it with metadata + fee routing
   let tok;
   for (let i = 0; i < 40; i++) {
     tok = await (await fetch(`${API}/tokens/${tokenAddr}`)).json();
-    if (tok.trades >= 1) break;
+    if (tok.trades >= 2) break;
     await new Promise((r) => setTimeout(r, 500));
   }
-  if (!(tok.trades >= 1)) throw new Error('trade not indexed: ' + JSON.stringify(tok));
-  console.log(`✓ backend indexed the browser trade: trades=${tok.trades}, progress=${(tok.progress * 100).toFixed(3)}%, mcap=$${tok.mcapUsd.toFixed(0)}`);
+  if (!(tok.trades >= 2)) throw new Error('trades not indexed: ' + JSON.stringify(tok));
+  if (tok.metadata?.description !== 'Launched by the browser e2e test') throw new Error('metadata missing');
+  if (tok.feeConfig?.burnBps !== 2000) throw new Error('fee routing missing: ' + JSON.stringify(tok.feeConfig));
+  console.log(`✓ indexed: trades=${tok.trades}, burn=${tok.feeConfig.burnBps / 100}%, mcap=$${tok.mcapUsd.toFixed(0)}`);
+  await page.reload();
+  await page.waitForTimeout(1500);
+  require('node:fs').mkdirSync(path.join(__dirname, 'shots'), { recursive: true });
+  await page.screenshot({ path: path.join(__dirname, 'shots', 'e2e-token.png'), fullPage: true });
   await browser.close();
-})().catch((e) => { console.error('FAIL', e); process.exit(1); });
+})().catch(async (e) => { console.error('FAIL', e.message.split('\n')[0]); process.exit(1); });

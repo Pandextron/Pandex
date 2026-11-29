@@ -48,8 +48,8 @@ export function useSession() {
     }
   }, [connected, address, session]);
 
-  const signIn = useCallback(async () => {
-    if (!address) return;
+  const signIn = useCallback(async (): Promise<string | null> => {
+    if (!address) return null;
     setBusy(true);
     setError(null);
     try {
@@ -59,8 +59,10 @@ export function useSession() {
       const s = { token: v.token, address, expiresAt: Date.now() + v.expiresIn * 1000 };
       setSession(s);
       save(s);
+      return s.token;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return null;
     } finally {
       setBusy(false);
     }

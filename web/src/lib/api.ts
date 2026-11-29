@@ -1,0 +1,93 @@
+import { config } from '../config';
+
+export interface TokenMeta {
+  v: number;
+  name: string;
+  symbol: string;
+  description: string;
+  image: string;
+  links: { website: string | null; twitter: string | null; telegram: string | null };
+  creator: string;
+}
+
+export interface Token {
+  address: string;
+  creator: string;
+  name: string;
+  symbol: string;
+  metadataHash: string;
+  metadata: TokenMeta | null;
+  image: string | null;
+  createdAt: number;
+  priceTrx: number;
+  priceUsd: number;
+  mcapTrx: number;
+  mcapUsd: number;
+  progress: number;
+  realTrx: string;
+  volumeTrx: number;
+  trades: number;
+  lastTradeAt: number | null;
+  complete: boolean;
+  migrated: boolean;
+  pool: string | null;
+  feeConfig: { recipients: { address: string; bps: number }[]; burnBps: number } | null;
+  burned: string;
+  creatorFeesPaidTrx: number;
+}
+
+export interface Trade {
+  txId: string;
+  trader: string;
+  isBuy: boolean;
+  trx: string;
+  tokens: string;
+  fee: string;
+  priceTrx: number;
+  ts: number;
+}
+
+export interface Candle { t: number; o: number; h: number; l: number; c: number; v: number }
+export interface Holder { holder: string; amount: string; isCurve: boolean }
+export interface AppConfig { launchpad: string; trxUsd: number; maxImageBytes: number }
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(config.apiUrl + path, { signal });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    throw new ApiError(r.status, (j as { error?: string }).error ?? `HTTP ${r.status}`);
+  }
+  return (await r.json()) as T; // a cancelled or truncated body throws instead of yielding {}
+}
+
+export const api = {
+  config: (s?: AbortSignal) => get<AppConfig>('/config', s),
+  tokens: (q: { sort?: string; q?: string; creator?: string; status?: string; limit?: number }, s?: AbortSignal) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') p.set(k, String(v));
+    return get<{ items: Token[] }>('/tokens?' + p.toString(), s);
+  },
+  token: (address: string, s?: AbortSignal) => get<Token>(`/tokens/${address}`, s),
+  trades: (address: string, s?: AbortSignal) => get<{ items: Trade[] }>(`/tokens/${address}/trades?limit=100`, s),
+  candles: (address: string, interval: string, s?: AbortSignal) => get<{ items: Candle[] }>(`/tokens/${address}/candles?interval=${interval}`, s),
+  holders: (address: string, s?: AbortSignal) => get<{ items: Holder[] }>(`/tokens/${address}/holders`, s),
+  imageUrl: (path: string | null) => (path ? config.apiUrl + path : null),
+
+  async uploadMetadata(token: string, form: FormData) {
+    const r = await fetch(config.apiUrl + '/metadata', { method: 'POST', body: form, headers: { authorization: 'Bearer ' + token } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const issues = (j as { issues?: { path: string; message: string }[] }).issues;
+      throw new ApiError(r.status, issues?.length ? issues.map((i) => `${i.path}: ${i.message}`).join(', ') : (j as { error?: string }).error ?? `HTTP ${r.status}`);
+    }
+    return j as { metadataHash: string; doc: TokenMeta };
+  },
+};

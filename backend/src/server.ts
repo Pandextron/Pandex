@@ -209,16 +209,18 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
     const { address } = z.object({ address: addr }).parse(req.params);
     const { interval, limit } = z.object({ interval: z.enum(['1m', '5m', '15m', '1h', '4h', '1d']).default('5m'), limit: z.coerce.number().int().min(1).max(1000).default(300) }).parse(req.query);
     const ms = { '1m': 60e3, '5m': 300e3, '15m': 900e3, '1h': 3600e3, '4h': 14400e3, '1d': 86400e3 }[interval];
+    // Integer bucket math (node:sqlite binds JS numbers as REAL, so cast explicitly).
     const rows = db
       .prepare(
-        `SELECT (ts / ?) * ? AS t,
-                (SELECT price_trx FROM trades t2 WHERE t2.token = trades.token AND (t2.ts / ?) = (trades.ts / ?) ORDER BY ts ASC, log_index ASC LIMIT 1) AS o,
+        `WITH b AS (SELECT CAST(ts / ? AS INTEGER) AS bucket, ts, log_index, price_trx, trx_amount FROM trades WHERE token = ?)
+         SELECT bucket * ? AS t,
+                (SELECT price_trx FROM b b2 WHERE b2.bucket = b.bucket ORDER BY ts ASC, log_index ASC LIMIT 1) AS o,
                 MAX(price_trx) AS h, MIN(price_trx) AS l,
-                (SELECT price_trx FROM trades t3 WHERE t3.token = trades.token AND (t3.ts / ?) = (trades.ts / ?) ORDER BY ts DESC, log_index DESC LIMIT 1) AS c,
+                (SELECT price_trx FROM b b3 WHERE b3.bucket = b.bucket ORDER BY ts DESC, log_index DESC LIMIT 1) AS c,
                 SUM(CAST(trx_amount AS REAL)) / 1e6 AS v
-         FROM trades WHERE token = ? GROUP BY ts / ? ORDER BY t DESC LIMIT ?`,
+         FROM b GROUP BY bucket ORDER BY bucket DESC LIMIT ?`,
       )
-      .all(ms, ms, ms, ms, ms, ms, address, ms, limit) as Record<string, number>[];
+      .all(ms, address, ms, limit) as Record<string, number>[];
     return { interval, items: rows.reverse() };
   });
 

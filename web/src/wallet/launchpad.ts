@@ -113,7 +113,55 @@ export function useLaunchpad() {
     [call],
   );
 
-  return { quoteBuy, buy, sell, createToken, distributeCreatorFees };
+  const quoteSell = useCallback(
+    async (token: string, tokenAmount: bigint) => {
+      const r = await tw.transactionBuilder.triggerConstantContract(
+        config.launchpad,
+        'quoteSell(address,uint256)',
+        {},
+        [
+          { type: 'address', value: token },
+          { type: 'uint256', value: tokenAmount.toString() },
+        ],
+        config.launchpad,
+      );
+      const hex = r.constant_result?.[0];
+      if (!hex) throw new Error('quote failed');
+      return { trxOut: BigInt('0x' + hex.slice(0, 64)), fee: BigInt('0x' + hex.slice(64, 128)) };
+    },
+    [tw],
+  );
+
+  const tokenBalance = useCallback(
+    async (token: string, owner: string) => {
+      const r = await tw.transactionBuilder.triggerConstantContract(token, 'balanceOf(address)', {}, [{ type: 'address', value: owner }], owner);
+      const hex = r.constant_result?.[0];
+      return hex ? BigInt('0x' + hex) : 0n;
+    },
+    [tw],
+  );
+
+  const trxBalance = useCallback(async (owner: string) => BigInt(await tw.trx.getBalance(owner)), [tw]);
+
+  /** Poll until the transaction is in a block; returns true on SUCCESS. */
+  const waitTx = useCallback(
+    async (txid: string, timeoutMs = 60_000) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < timeoutMs) {
+        const info = await tw.trx.getTransactionInfo(txid).catch(() => null);
+        if (info && (info as { id?: string }).id) {
+          const res = (info as { receipt?: { result?: string } }).receipt?.result;
+          if (res && res !== 'SUCCESS') throw new Error('Transaction failed: ' + res);
+          return info as { log?: { topics: string[] }[] };
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      throw new Error('Timed out waiting for confirmation');
+    },
+    [tw],
+  );
+
+  return { quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, tokenBalance, trxBalance, waitTx, tw };
 }
 
 export interface FeeRouting {
