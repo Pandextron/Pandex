@@ -1,0 +1,22 @@
+{
+  "name": "@pandex/contracts",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/launchpad.test.mjs",
+    "compile": "node -e \"import('./scripts/lib.mjs').then(m=>{m.compile();console.log('compiled')})\""
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": "true",
+  "devDependencies": {
+    "solc": "^0.8.20",
+    "tronweb": "^6.5.2"
+  }
+}

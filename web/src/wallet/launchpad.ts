@@ -1,0 +1,144 @@
+import { useCallback, useMemo } from 'react';
+import { TronWeb } from 'tronweb';
+import { useWallet } from '@tronweb3/tronwallet-adapter-react-hooks';
+import { config } from '../config';
+
+const SUN = 1_000_000;
+const FEE_LIMIT = 300 * SUN; // max TRX the user can burn for energy on one call
+const deadline = () => Math.floor(Date.now() / 1000) + 120;
+
+/**
+ * Builds launchpad transactions with TronWeb, has the connected wallet sign them, and broadcasts.
+ * The wallet only ever signs; keys never touch the app.
+ */
+export function useLaunchpad() {
+  const { address, signTransaction } = useWallet();
+  const tw = useMemo(() => new TronWeb({ fullHost: config.tronNode }), []);
+
+  const call = useCallback(
+    async (fn: string, params: { type: string; value: unknown }[], callValueSun = 0) => {
+      if (!address) throw new Error('Connect a wallet first');
+      if (!config.launchpad) throw new Error('Launchpad address not configured');
+      const { transaction, result } = await tw.transactionBuilder.triggerSmartContract(
+        config.launchpad,
+        fn,
+        { feeLimit: FEE_LIMIT, callValue: callValueSun },
+        params,
+        address,
+      );
+      if (!result?.result) throw new Error('Could not build transaction');
+      const signed = await signTransaction(transaction);
+      const sent = await tw.trx.sendRawTransaction(signed);
+      if (!sent.result) throw new Error('Broadcast failed: ' + (sent.code ?? 'unknown'));
+      return sent.txid as string;
+    },
+    [address, signTransaction, tw],
+  );
+
+  /** Read-only quote straight from the contract (no wallet needed). */
+  const quoteBuy = useCallback(
+    async (token: string, trxIn: number) => {
+      const r = await tw.transactionBuilder.triggerConstantContract(
+        config.launchpad,
+        'quoteBuy(address,uint256)',
+        {},
+        [
+          { type: 'address', value: token },
+          { type: 'uint256', value: Math.floor(trxIn * SUN) },
+        ],
+        config.launchpad,
+      );
+      const hex = r.constant_result?.[0];
+      if (!hex) throw new Error('quote failed');
+      return { tokensOut: BigInt('0x' + hex.slice(0, 64)), fee: BigInt('0x' + hex.slice(64, 128)), refund: BigInt('0x' + hex.slice(128, 192)) };
+    },
+    [tw],
+  );
+
+  const buy = useCallback(
+    (token: string, trxIn: number, minTokensOut: bigint) =>
+      call(
+        'buy(address,uint256,uint256)',
+        [
+          { type: 'address', value: token },
+          { type: 'uint256', value: minTokensOut.toString() },
+          { type: 'uint256', value: deadline() },
+        ],
+        Math.floor(trxIn * SUN),
+      ),
+    [call],
+  );
+
+  const sell = useCallback(
+    (token: string, tokenAmount: bigint, minTrxOut: bigint) =>
+      call('sell(address,uint256,uint256,uint256)', [
+        { type: 'address', value: token },
+        { type: 'uint256', value: tokenAmount.toString() },
+        { type: 'uint256', value: minTrxOut.toString() },
+        { type: 'uint256', value: deadline() },
+      ]),
+    [call],
+  );
+
+  /**
+   * Launch a token. `fees` routes the creator's share of every trade (immutable after launch):
+   * up to 3 wallets plus an optional buyback-and-burn share; bps must add up to 10,000.
+   * Omit `fees` to send 100% to the creator.
+   */
+  const createToken = useCallback(
+    (name: string, symbol: string, metadataHash: string, createFeeTrx: number, initialBuyTrx = 0, fees?: FeeRouting) => {
+      const f = fees ?? { recipients: [], burnBps: 0 };
+      validateFeeRouting(f);
+      return call(
+        'createToken(string,string,bytes32,address[],uint16[],uint16,uint256,uint256)',
+        [
+          { type: 'string', value: name },
+          { type: 'string', value: symbol },
+          { type: 'bytes32', value: metadataHash },
+          { type: 'address[]', value: f.recipients.map((r) => r.address) },
+          { type: 'uint16[]', value: f.recipients.map((r) => r.bps) },
+          { type: 'uint16', value: f.burnBps },
+          { type: 'uint256', value: 0 },
+          { type: 'uint256', value: deadline() },
+        ],
+        Math.floor((createFeeTrx + initialBuyTrx) * SUN),
+      );
+    },
+    [call],
+  );
+
+  /** Anyone can push a token's accumulated creator fees out to its recipients (and run the buyback-burn). */
+  const distributeCreatorFees = useCallback(
+    (token: string) => call('distributeCreatorFees(address)', [{ type: 'address', value: token }]),
+    [call],
+  );
+
+  return { quoteBuy, buy, sell, createToken, distributeCreatorFees };
+}
+
+export interface FeeRouting {
+  recipients: { address: string; bps: number }[];
+  burnBps: number;
+}
+
+/** Mirrors the contract's checks so users see errors before signing. */
+export function validateFeeRouting(f: FeeRouting) {
+  if (f.recipients.length > 3) throw new Error('Up to 3 fee recipients');
+  const seen = new Set<string>();
+  let sum = f.burnBps;
+  for (const r of f.recipients) {
+    if (!TronWeb.isAddress(r.address)) throw new Error(`Invalid address: ${r.address}`);
+    if (r.address === config.launchpad) throw new Error('Recipient cannot be the launchpad');
+    if (seen.has(r.address)) throw new Error('Duplicate recipient');
+    if (!(r.bps > 0)) throw new Error('Each recipient needs a share above 0%');
+    seen.add(r.address);
+    sum += r.bps;
+  }
+  if (f.recipients.length > 0 && sum !== 10_000) throw new Error('Fee shares must add up to 100%');
+  if (f.recipients.length === 0 && (f.burnBps < 0 || f.burnBps > 10_000)) throw new Error('Burn share must be 0-100%');
+}
+
+/** Apply slippage tolerance (e.g. 0.02 = 2%) to a quoted output. */
+export function withSlippage(amount: bigint, tolerance: number): bigint {
+  return (amount * BigInt(Math.floor((1 - tolerance) * 10_000))) / 10_000n;
+}

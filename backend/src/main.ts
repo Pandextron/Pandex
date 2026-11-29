@@ -1,0 +1,53 @@
+import fs from 'node:fs';
+import { TronWeb } from 'tronweb';
+import { loadConfig } from './config.js';
+import { openDb } from './db.js';
+import { Indexer } from './indexer.js';
+import { TronClient, launchpadAbi } from './chain.js';
+import { buildApp } from './server.js';
+
+async function main() {
+  const config = loadConfig();
+  const db = openDb(config.DB_PATH);
+  const client = new TronClient(config.TRON_NODE, config.TRONGRID_API_KEY);
+
+  // Read immutable curve parameters from the launchpad contract.
+  const tw = new TronWeb({ fullHost: config.TRON_NODE, headers: config.TRONGRID_API_KEY ? { 'TRON-PRO-API-KEY': config.TRONGRID_API_KEY } : {} });
+  tw.setAddress(config.LAUNCHPAD_ADDRESS);
+  const pad = tw.contract(launchpadAbi as never, config.LAUNCHPAD_ADDRESS);
+  const initialVTrx = BigInt((await pad.virtualTrx().call()).toString());
+  const initialVToken = BigInt((await pad.virtualToken().call()).toString());
+
+  const sanctioned = new Set<string>();
+  if (config.SANCTIONS_FILE) {
+    for (const line of fs.readFileSync(config.SANCTIONS_FILE, 'utf8').split('\n')) if (line.trim()) sanctioned.add(line.trim());
+  }
+
+  const indexer = new Indexer(db, client, {
+    launchpad: config.LAUNCHPAD_ADDRESS,
+    startBlock: config.START_BLOCK,
+    solidifiedOnly: config.INDEX_SOLIDIFIED_ONLY,
+    pollMs: config.POLL_MS,
+    initialVTrx,
+    initialVToken,
+  });
+  const app = await buildApp({ config, db, indexer, sanctioned });
+  indexer.on('error', (e) => app.log.warn({ err: String(e) }, 'indexer error (will retry)'));
+
+  await app.listen({ port: config.PORT, host: config.HOST });
+  void indexer.start();
+
+  const shutdown = async () => {
+    indexer.stop();
+    await app.close();
+    db.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
