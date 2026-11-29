@@ -13,6 +13,10 @@ contract PandexToken {
     uint256 public immutable totalSupply;
     address public immutable launchpad;
 
+    /// @notice Until graduation, tokens cannot be sent to contracts other than the launchpad. This stops
+    ///         anyone from seeding a DEX pool at a fake price before the curve completes.
+    bool public transfersOpen;
+
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
 
@@ -26,6 +30,12 @@ contract PandexToken {
         launchpad = msg.sender;
         balanceOf[msg.sender] = supply_;
         emit Transfer(address(0), msg.sender, supply_);
+    }
+
+    /// @notice Called once by the launchpad at graduation. Irreversible.
+    function openTransfers() external {
+        require(msg.sender == launchpad, "launchpad");
+        transfersOpen = true;
     }
 
     function transfer(address to, uint256 value) external returns (bool) {
@@ -53,6 +63,7 @@ contract PandexToken {
 
     function _transfer(address from, address to, uint256 value) internal {
         require(to != address(0), "zero to");
+        if (!transfersOpen && to != launchpad && to.code.length > 0) revert("locked until graduation");
         uint256 b = balanceOf[from];
         require(b >= value, "balance");
         unchecked {

@@ -220,6 +220,7 @@ contract PandexLaunchpad {
         trxAmount += burnReserve[token];
         burnReserve[token] = 0;
 
+        PandexToken(token).openTransfers();
         require(PandexToken(token).transfer(m, POOL_SUPPLY), "token to migrator");
         pool = IPandexMigrator(m).migrate{value: trxAmount}(token, c.creator, POOL_SUPPLY);
         emit Migrated(token, pool, trxAmount, POOL_SUPPLY);

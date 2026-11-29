@@ -7,7 +7,7 @@
     "test": "test"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/launchpad.test.mjs",
+    "test": "node --test --test-concurrency=1 test/launchpad.test.mjs test/migrator.test.mjs",
     "compile": "node -e \"import('./scripts/lib.mjs').then(m=>{m.compile();console.log('compiled')})\""
   },
   "keywords": [],
@@ -16,6 +16,7 @@
   "type": "module",
   "private": "true",
   "devDependencies": {
+    "@uniswap/v3-core": "^1.0.1",
     "solc": "^0.8.20",
     "tronweb": "^6.5.2"
   }
