@@ -18,7 +18,7 @@ type Step = 'idle' | 'signin' | 'upload' | 'sign' | 'confirm' | 'done';
 export function Create() {
   const nav = useNavigate();
   const { address, connected } = useWallet();
-  const { session, signIn } = useSession();
+  const { session, signIn, signOut } = useSession();
   const lp = useLaunchpad();
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -87,7 +87,19 @@ export function Create() {
       if (twitter) fd.set('twitter', twitter.trim());
       if (telegram) fd.set('telegram', telegram.trim());
       fd.set('image', file!);
-      const { metadataHash } = await api.uploadMetadata(token, fd);
+      let metadataHash: string;
+      try {
+        ({ metadataHash } = await api.uploadMetadata(token, fd));
+      } catch (e) {
+        // A stored sign-in can expire (e.g. the backend restarted). Sign in again once and retry.
+        if ((e as { status?: number }).status !== 401) throw e;
+        signOut();
+        setStep('signin');
+        token = await signIn();
+        if (!token) throw new Error('Sign-in was cancelled');
+        setStep('upload');
+        ({ metadataHash } = await api.uploadMetadata(token, fd));
+      }
 
       setStep('sign');
       const txid = await lp.createToken(name.trim(), symbol.trim(), metadataHash, CREATE_FEE_TRX, Number(initialBuy) || 0, routing);
