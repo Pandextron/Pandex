@@ -183,6 +183,29 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
     };
   };
 
+  // ---- pending (not yet final) overlay: fresh blocks shown within seconds, never stored
+  const pending = () => indexer?.pendingView() ?? { tokens: [], trades: [] };
+  const withPending = (row: ReturnType<typeof tokenRow>, pv = pending()) => {
+    const trades = pv.trades.filter((t) => t.token === row.address);
+    if (!trades.length) return row;
+    const last = trades[trades.length - 1];
+    const priceTrx = last.priceTrx;
+    const progress = indexer ? indexer.progressFromVToken(BigInt(last.vToken)) : Number(row.progress);
+    return {
+      ...row,
+      priceTrx, priceUsd: priceTrx * config.TRX_USD, mcapTrx: priceTrx * 1e9, mcapUsd: priceTrx * 1e9 * config.TRX_USD,
+      progress, trades: Number(row.trades) + trades.length, lastTradeAt: last.ts,
+      volumeTrx: Number(row.volumeTrx) + trades.reduce((s, t) => s + Number(BigInt(t.trx)) / 1e6, 0),
+      pending: true,
+    };
+  };
+  const pendingTokenRow = (p: { token: string; creator: string; name: string; symbol: string; metadataHash: string; ts: number; block: number; txId: string }) => {
+    const p0 = indexer?.initialPrice() ?? 0;
+    return tokenRow({ address: p.token, creator: p.creator, name: p.name, symbol: p.symbol, metadata_hash: p.metadataHash, created_at: p.ts,
+      price_trx: p0, mcap_trx: p0 * 1e9, progress: 0, real_trx: '0', volume_trx: 0, trades: 0, last_trade_at: null, complete: 0, migrated: 0,
+      pool: null, fee_config: null, burned: '0', creator_fees_paid_trx: 0, holder_bps: 0, reward_token: null, min_holder_balance: null, rewards_funded_trx: 0 });
+  };
+
   app.get('/tokens', async (req) => {
     const q = z
       .object({
@@ -205,14 +228,31 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
     if (q.status === 'curve') where.push('migrated = 0');
     if (q.status === 'graduated') where.push('migrated = 1');
     const rows = db.prepare(`SELECT * FROM tokens WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset) as Record<string, unknown>[];
-    return { items: rows.map(tokenRow) };
+    const pv = pending();
+    const items = rows.map((r) => withPending(tokenRow(r), pv));
+    // Brand-new (not yet final) tokens go first on the default views.
+    if ((q.sort === 'new' || q.sort === 'active') && q.status !== 'graduated' && !q.creator && q.offset === 0) {
+      const have = new Set(items.map((i) => i.address));
+      const needle = (q.q ?? '').toLowerCase();
+      const fresh = pv.tokens
+        .filter((t) => !have.has(t.token) && (!needle || t.name.toLowerCase().includes(needle) || t.symbol.toLowerCase().includes(needle) || t.token === q.q))
+        .reverse()
+        .map((t) => ({ ...withPending(pendingTokenRow(t), pv), pending: true }));
+      return { items: [...fresh, ...items].slice(0, q.limit) };
+    }
+    return { items };
   });
 
   app.get('/tokens/:address', async (req, reply) => {
     const { address } = z.object({ address: addr }).parse(req.params);
     const r = db.prepare('SELECT * FROM tokens WHERE address = ? AND hidden = 0').get(address) as Record<string, unknown> | undefined;
-    if (!r) return reply.code(404).send({ error: 'not found' });
-    return tokenRow(r);
+    const pv = pending();
+    if (!r) {
+      const p = pv.tokens.find((t) => t.token === address);
+      if (!p) return reply.code(404).send({ error: 'not found' });
+      return { ...withPending(pendingTokenRow(p), pv), pending: true };
+    }
+    return withPending(tokenRow(r), pv);
   });
 
   app.get('/tokens/:address/trades', async (req) => {
@@ -221,7 +261,10 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
     const rows = db
       .prepare(`SELECT tx_id, trader, is_buy, trx_amount, token_amount, fee, price_trx, ts FROM trades WHERE token = ? ${before ? 'AND ts < ?' : ''} ORDER BY ts DESC, log_index DESC LIMIT ?`)
       .all(...(before ? [address, before, limit] : [address, limit])) as Record<string, unknown>[];
-    return { items: rows.map((t) => ({ txId: t.tx_id, trader: t.trader, isBuy: Boolean(t.is_buy), trx: t.trx_amount, tokens: t.token_amount, fee: t.fee, priceTrx: t.price_trx, ts: t.ts })) };
+    const final = rows.map((t) => ({ txId: t.tx_id, trader: t.trader, isBuy: Boolean(t.is_buy), trx: t.trx_amount, tokens: t.token_amount, fee: t.fee, priceTrx: t.price_trx, ts: t.ts, pending: false }));
+    const fresh = before ? [] : pending().trades.filter((t) => t.token === address).reverse()
+      .map((t) => ({ txId: t.txId, trader: t.trader, isBuy: t.isBuy, trx: t.trx, tokens: t.tokens, fee: t.fee, priceTrx: t.priceTrx, ts: t.ts, pending: true }));
+    return { items: [...fresh, ...final].slice(0, limit) };
   });
 
   app.get('/tokens/:address/candles', async (req) => {
@@ -240,7 +283,19 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
          FROM b GROUP BY bucket ORDER BY bucket DESC LIMIT ?`,
       )
       .all(ms, address, ms, limit) as Record<string, number>[];
-    return { interval, items: rows.reverse() };
+    const items = rows.reverse();
+    // Fold not-yet-final trades into the candles so the chart moves within seconds.
+    for (const t of pending().trades.filter((x) => x.token === address)) {
+      const bucket = Math.floor(t.ts / ms) * ms;
+      const last = items[items.length - 1];
+      const tv = Number(BigInt(t.trx)) / 1e6;
+      if (last && last.t === bucket) {
+        last.h = Math.max(last.h, t.priceTrx); last.l = Math.min(last.l, t.priceTrx); last.c = t.priceTrx; last.v += tv;
+      } else if (!last || bucket > last.t) {
+        items.push({ t: bucket, o: last ? last.c : t.priceTrx, h: t.priceTrx, l: t.priceTrx, c: t.priceTrx, v: tv });
+      }
+    }
+    return { interval, items };
   });
 
   app.get('/tokens/:address/holders', async (req) => {

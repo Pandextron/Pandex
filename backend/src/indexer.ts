@@ -18,6 +18,15 @@ export interface IndexerOptions {
   initialVToken: bigint;
 }
 
+export interface PendingTrade {
+  token: string; trader: string; isBuy: boolean; trx: string; tokens: string; fee: string;
+  priceTrx: number; vToken: string; ts: number; txId: string; block: number; logIndex: number;
+}
+export interface PendingToken {
+  token: string; creator: string; name: string; symbol: string; metadataHash: string; ts: number; block: number; txId: string;
+}
+interface PendingBlock { hash: string; trades: PendingTrade[]; tokens: PendingToken[] }
+
 /** Price in TRX per whole token from virtual reserves (sun, 18-dec token units). */
 export function priceTrx(vTrx: bigint, vToken: bigint): number {
   if (vToken === 0n) return 0;
@@ -34,6 +43,9 @@ export class Indexer extends EventEmitter {
   private running = false;
   private launchpadHex: string;
   private knownTokens = new Set<string>(); // 20-byte hex
+  /** Not-yet-final blocks between the indexed (solidified) cursor and the chain head. Re-read on every
+   *  refresh and never written to the DB, so a replaced block simply disappears on the next refresh. */
+  private pending = new Map<number, PendingBlock>();
 
   constructor(private db: DB, private client: TronClient, private opts: IndexerOptions) {
     super();
@@ -53,7 +65,10 @@ export class Indexer extends EventEmitter {
     while (this.running) {
       try {
         const n = await this.tick();
-        if (n === 0) await sleep(this.opts.pollMs);
+        if (n === 0) {
+          if (this.opts.solidifiedOnly) await this.refreshPending().catch((e) => this.emit('error', e));
+          await sleep(this.opts.pollMs);
+        }
       } catch (e) {
         this.emit('error', e);
         await sleep(Math.min(this.opts.pollMs * 4, 10_000));
@@ -76,6 +91,62 @@ export class Indexer extends EventEmitter {
       for (const e of events) this.emit('event', e);
     }
     return processed;
+  }
+
+  /** Read blocks newer than the final cursor (about the last minute) and keep their Pandex events in memory. */
+  async refreshPending() {
+    const solid = this.cursor;
+    const head = await this.client.headBlock(false);
+    if (head <= solid) { this.pending.clear(); return; }
+    const start = solid + 1;
+    const end = Math.min(head, solid + 60);
+    const ids = await this.client.blockIds(start, end + 1);
+    for (const k of [...this.pending.keys()]) if (k < start || k > end || ids.get(k) !== this.pending.get(k)!.hash) this.pending.delete(k);
+    for (let b = start; b <= end; b++) {
+      const hash = ids.get(b);
+      if (!hash || this.pending.has(b)) continue;
+      const infos = await this.client.blockTxInfos(b);
+      const pb: PendingBlock = { hash, trades: [], tokens: [] };
+      for (const info of infos) {
+        if (info.receipt?.result && info.receipt.result !== 'SUCCESS') continue;
+        (info.log ?? []).forEach((log, i) => {
+          if (log.address.toLowerCase() !== this.launchpadHex) return;
+          const ev = decodeLog(launchpadIface, log);
+          if (!ev) return;
+          const a = ev.args;
+          if (ev.name === 'TokenCreated') {
+            const t: PendingToken = { token: toBase58(a.token as string), creator: toBase58(a.creator as string), name: String(a.name).slice(0, 64),
+              symbol: String(a.symbol).slice(0, 16), metadataHash: String(a.metadataHash).toLowerCase(), ts: info.blockTimeStamp, block: b, txId: info.id };
+            pb.tokens.push(t);
+            this.emit('event', { type: 'token_created', token: t.token, creator: t.creator, name: t.name, symbol: t.symbol, ts: t.ts, pending: true });
+          } else if (ev.name === 'Trade') {
+            const vTrx = BigInt(String(a.vTrx)), vToken = BigInt(String(a.vToken));
+            const tr: PendingTrade = { token: toBase58(a.token as string), trader: toBase58(a.trader as string), isBuy: Boolean(a.isBuy),
+              trx: String(a.trxAmount), tokens: String(a.tokenAmount), fee: String(a.fee), priceTrx: priceTrx(vTrx, vToken),
+              vToken: vToken.toString(), ts: info.blockTimeStamp, txId: info.id, block: b, logIndex: i };
+            pb.trades.push(tr);
+            this.emit('event', { type: 'trade', token: tr.token, trader: tr.trader, isBuy: tr.isBuy, trx: tr.trx, tokens: tr.tokens, price: tr.priceTrx, ts: tr.ts, txId: tr.txId, pending: true });
+          }
+        });
+      }
+      this.pending.set(b, pb);
+    }
+  }
+
+  /** Pending (not yet final) Pandex activity, oldest first. */
+  pendingView(): { tokens: PendingToken[]; trades: PendingTrade[] } {
+    const blocks = [...this.pending.entries()].filter(([b]) => b > this.cursor).sort((x, y) => x[0] - y[0]);
+    return { tokens: blocks.flatMap(([, p]) => p.tokens), trades: blocks.flatMap(([, p]) => p.trades) };
+  }
+
+  /** Bonding-curve progress implied by a virtual token reserve. */
+  progressFromVToken(vToken: bigint): number {
+    const sold = this.opts.initialVToken - vToken;
+    return Math.max(0, Math.min(1, Number((sold * 1_000_000n) / CURVE_SUPPLY) / 1_000_000));
+  }
+
+  initialPrice(): number {
+    return priceTrx(this.opts.initialVTrx, this.opts.initialVToken);
   }
 
   private applyBlock(block: number, infos: TxInfo[]) {

@@ -22,6 +22,10 @@ Writes `contracts/deployments/nile.json` (launchpad, migrator, start block). Nil
 real SunSwap V3 on Nile (factory `TUTGcsGDRScK1gsDPMELV2QZxeESWb1Gac`, WTRX `TYsbWxNnyTgsZaTFaue9hqpxkU3Fkco94a`).
 
 ## 3. Run the backend
+
+**Easiest (Nile):** double-click `backend/start-nile.cmd` on Windows, or run `backend/start-nile.sh` on Mac/Linux. It pulls the latest code, rebuilds, keeps a stable sign-in secret in `backend/data/`, and starts the backend.
+
+Manual:
 On your computer (or a small server):
 ```bash
 cd backend && npm ci && (cd ../contracts && npm ci && npm run compile)

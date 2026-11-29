@@ -82,6 +82,17 @@ export class TronClient {
     return Array.isArray(r) ? r : [];
   }
 
+  /** Block ids for [start, endExclusive) (max 100) — used to detect replaced (forked) blocks. */
+  async blockIds(start: number, endExclusive: number): Promise<Map<number, string>> {
+    const r = await this.post<{ block?: { blockID: string; block_header: { raw_data: { number: number } } }[] }>(
+      '/wallet/getblockbylimitnext',
+      { startNum: start, endNum: endExclusive },
+    );
+    const m = new Map<number, string>();
+    for (const b of r.block ?? []) m.set(b.block_header.raw_data.number, b.blockID);
+    return m;
+  }
+
   async blockTimestamp(num: number): Promise<number> {
     const b = await this.post<{ block_header?: { raw_data: { timestamp?: number } } }>('/wallet/getblockbynum', { num });
     return b.block_header?.raw_data.timestamp ?? 0;

@@ -53,6 +53,8 @@ export interface Trade {
   fee: string;
   priceTrx: number;
   ts: number;
+  /** In a block that is not final yet (shown within seconds, confirmed after ~1 min). */
+  pending?: boolean;
 }
 
 export interface Candle { t: number; o: number; h: number; l: number; c: number; v: number }

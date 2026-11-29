@@ -77,7 +77,7 @@ export function TokenPage() {
                 <thead><tr><th>Account</th><th>Type</th><th>TRX</th><th>${t.symbol}</th><th>Age</th></tr></thead>
                 <tbody>
                   {(trades.data?.items ?? []).map((x) => (
-                    <tr key={x.txId + x.ts}>
+                    <tr key={x.txId + x.ts} style={x.pending ? { opacity: 0.55 } : undefined} title={x.pending ? 'Confirming (final in ~1 min)' : undefined}>
                       <td><Link to={`/u/${x.trader}`}>{short(x.trader)}</Link></td>
                       <td className={x.isBuy ? 'up' : 'down'}>{x.isBuy ? 'BUY' : 'SELL'}</td>
                       <td>{trx(x.trx)}</td>
