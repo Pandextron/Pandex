@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, type Token } from '../lib/api';
+import { config } from '../config';
 import { useLiveFeed, useQuery } from '../lib/hooks';
 import { ago, pct, short, tinyPrice, tokens, trx, usd } from '../lib/format';
 import { PriceChart, type ChartMode, type ChartUnit } from '../components/Chart';
@@ -91,8 +92,8 @@ export function TokenPage() {
                 <tbody>
                   {(trades.data?.items ?? []).map((x) => (
                     <tr key={x.txId + x.ts} style={x.pending ? { opacity: 0.55 } : undefined} title={x.pending ? 'Confirming (final in ~1 min)' : undefined}>
-                      <td><Link to={`/u/${x.trader}`}>{short(x.trader)}</Link></td>
-                      <td className={x.isBuy ? 'up' : 'down'}>{x.isBuy ? 'BUY' : 'SELL'}</td>
+                      <td>{x.trader === config.launchpad ? <span className="dim">Pandex · creator fees</span> : <Link to={`/u/${x.trader}`}>{short(x.trader)}</Link>}</td>
+                      <td className={x.isBuy ? 'up' : 'down'}>{x.trader === config.launchpad ? 'BUYBACK 🔥' : x.isBuy ? 'BUY' : 'SELL'}</td>
                       <td>{trx(x.trx)}</td>
                       <td>{tokens(x.tokens)}</td>
                       <td className="dim">{ago(x.ts)}</td>
