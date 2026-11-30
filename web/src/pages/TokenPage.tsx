@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api, type Token } from '../lib/api';
 import { useLiveFeed, useQuery } from '../lib/hooks';
 import { ago, pct, short, tinyPrice, tokens, trx, usd } from '../lib/format';
-import { PriceChart } from '../components/Chart';
+import { PriceChart, type ChartMode, type ChartUnit } from '../components/Chart';
 import { TradePanel } from '../components/TradePanel';
 import { Copy, Empty, Panel, Progress, TokenImage } from '../components/ui';
 import { useLaunchpad } from '../wallet/launchpad';
@@ -11,14 +11,17 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useWallet } from '@tronweb3/tronwallet-adapter-react-hooks';
 
 const INTERVALS = ['1m', '5m', '15m', '1h', '4h', '1d'];
+const STEP_MS: Record<string, number> = { '1m': 60e3, '5m': 300e3, '15m': 900e3, '1h': 3600e3, '4h': 14400e3, '1d': 86400e3 };
 
 export function TokenPage() {
   const { address = '' } = useParams();
-  const [interval, setIv] = useState('5m');
+  const [interval, setIv] = useState('1m');
+  const [mode, setMode] = useState<ChartMode>('price');
+  const [unit, setUnit] = useState<ChartUnit>('TRX');
   const [tab, setTab] = useState<'trades' | 'holders'>('trades');
   const tok = useQuery((s) => api.token(address, s), [address], 20_000);
   const trades = useQuery((s) => api.trades(address, s), [address], 20_000);
-  const candles = useQuery((s) => api.candles(address, interval, s), [address, interval], 30_000);
+  const candles = useQuery((s) => api.candles(address, interval, s), [address, interval], 15_000);
   const holders = useQuery((s) => api.holders(address, s), [address], 30_000);
   const reloadAll = () => { tok.reload(); trades.reload(); candles.reload(); holders.reload(); };
   useLiveFeed((e) => { if (e.token === address) reloadAll(); });
@@ -60,11 +63,21 @@ export function TokenPage() {
           </div>
 
           <Panel title="Chart" right={
-            <div className="tabs">
-              {INTERVALS.map((i) => <button key={i} className={'tab' + (interval === i ? ' on' : '')} onClick={() => setIv(i)}>{i}</button>)}
+            <div className="row chart-tools">
+              <div className="tabs">
+                {(['price', 'mcap'] as const).map((m) => <button key={m} className={'tab' + (mode === m ? ' on' : '')} onClick={() => setMode(m)}>{m === 'price' ? 'Price' : 'MCap'}</button>)}
+              </div>
+              <div className="tabs">
+                {(['TRX', 'USD'] as const).map((u) => <button key={u} className={'tab' + (unit === u ? ' on' : '')} onClick={() => setUnit(u)}>{u}</button>)}
+              </div>
+              <div className="tabs">
+                {INTERVALS.map((i) => <button key={i} className={'tab' + (interval === i ? ' on' : '')} onClick={() => setIv(i)}>{i}</button>)}
+              </div>
             </div>
           }>
-            {candles.data && candles.data.items.length > 0 ? <ErrorBoundary fallback={<Empty title="Chart unavailable" />}><PriceChart candles={candles.data.items} /></ErrorBoundary> : <Empty title="No trades yet">The first buy draws the first candle.</Empty>}
+            {candles.data && candles.data.items.length > 0
+              ? <ErrorBoundary fallback={<Empty title="Chart unavailable" />}><PriceChart candles={candles.data.items} stepMs={STEP_MS[interval]} mode={mode} unit={unit} trxUsd={t.priceTrx > 0 ? t.priceUsd / t.priceTrx : 0} /></ErrorBoundary>
+              : <Empty title="No trades yet">The first buy draws the first candle.</Empty>}
           </Panel>
 
           <Panel>

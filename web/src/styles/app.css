@@ -164,7 +164,12 @@ img { display: block; max-width: 100%; }
 .stat small { display: block; font: 600 10px var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
 .stat b { font: 600 16px var(--font-mono); }
 @media (max-width: 640px) { .stat-row { grid-template-columns: repeat(2, 1fr); } }
-.chart-box { height: 380px; }
+.chart-wrap { position: relative; }
+.chart-box { height: 420px; }
+.chart-legend { position: absolute; top: 2px; left: 4px; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--dim); pointer-events: none; }
+.chart-legend b { color: var(--text, #e8e8ee); font-weight: 500; }
+.chart-tools { gap: 6px; flex-wrap: wrap; }
+.chart-tools .tab { padding: 6px 10px; font-size: 11px; }
 table.list { width: 100%; border-collapse: collapse; font: 12px var(--font-mono); }
 table.list th { text-align: left; font: 600 10px var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); padding: 8px; border-bottom: 1px solid var(--line); }
 table.list td { padding: 8px; border-bottom: 1px solid var(--line); }
