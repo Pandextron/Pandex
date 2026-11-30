@@ -23,6 +23,9 @@ const NETWORKS = {
     migrationFee: 10n,
     // Nile tokens with SunSwap V3 WTRX pools (tier with the most liquidity, checked 2026-11-29)
     rewardTokens: [['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 500], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 3000]], // USDT, SUN
+    zapRoutes: [['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 500]], // pay with USDT
+    // Automatic payout terms [reward token ('' = TRX), min payout, fee per payout] in raw units (fee <= 10% of min)
+    payoutTerms: [['', 20_000_000n, 1_500_000n], ['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 30_000_000n, 3_000_000n], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 1000n * E18, 60n * E18]],
   },
   mainnet: {
     node: 'https://api.trongrid.io',
@@ -30,6 +33,8 @@ const NETWORKS = {
     wtrx: 'TNUC9Qb1rRpS5CbWLmNMxXBjyFoydXjWFR', // WTRX (mainnet)
     virtualTrx: null, createFee: null, migrationFee: null, // must be given explicitly
     rewardTokens: [['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 500]], // USDT/WTRX (fee tier to confirm before mainnet)
+    zapRoutes: [['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 500]],
+    payoutTerms: [], // set explicitly before mainnet
   },
 };
 
@@ -68,9 +73,21 @@ const mig = await deploy(tw, A.PandexV3Migrator, [pad.address, net.v3Factory, ne
 console.log('migrator', mig.address);
 await send(tw, await tw.contract(A.PandexLaunchpad.abi, pad.address), 'setMigrator', [mig.address]);
 
+const vc = await tw.contract(A.PandexRewards.abi, vault.address);
+for (const [rt, min, fee] of net.payoutTerms ?? []) {
+  await send(tw, vc, 'setPayoutTerms', [rt || 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', min.toString(), fee.toString()]);
+  console.log('payout terms', rt || 'TRX', String(min), String(fee));
+}
+const zap = await deploy(tw, A.PandexZap, [net.v3Factory, net.wtrx, pad.address], { userFeePercentage: 100 });
+console.log('zap', zap.address);
+for (const [t, fee] of net.zapRoutes ?? []) {
+  try { await send(tw, await tw.contract(A.PandexZap.abi, zap.address), 'setRoute', [t, fee]); console.log('zap route', t, fee); }
+  catch (e) { console.log('skip zap route', t, e.message); }
+}
+
 const out = {
   network: name, node: net.node, launchpad: pad.address, migrator: mig.address, startBlock: pad.receipt.blockNumber,
-  rewardsVault: vault.address, rewardTokenFactory: rfac.address, keeper,
+  rewardsVault: vault.address, rewardTokenFactory: rfac.address, keeper, zap: zap.address,
   v3Factory: net.v3Factory, wtrx: net.wtrx, treasury, deployer: tw.defaultAddress.base58,
   params: { virtualTrx: String(virtualTrx), virtualToken: String(virtualToken), feeBps: 100, creatorBps: 50, createFee: String(createFee), migrationFee: String(migrationFee) },
   deployedAt: new Date().toISOString(),

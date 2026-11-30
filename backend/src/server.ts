@@ -96,6 +96,7 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
     trxUsd: config.TRX_USD,
     maxImageBytes: MAX_IMAGE_BYTES,
     rewardTokens,
+    zap: config.ZAP_ADDRESS ?? null,
   }));
 
   // ------------------------------------------------------------ auth (sign in with TRON)
@@ -185,6 +186,11 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
       rewards: Number(r.holder_bps) > 0
         ? { holderBps: r.holder_bps, rewardToken: rewardSymbol(r.reward_token), minHolderBalance: r.min_holder_balance, fundedTrx: r.rewards_funded_trx }
         : null,
+      admin: {
+        feeAdmin: (r.fee_admin as string | null) ?? null,
+        pendingFeeConfig: r.pending_fee_config ? JSON.parse(String(r.pending_fee_config)) : null,
+        manualBurn: Boolean(r.manual_burn),
+      },
     };
   };
 
@@ -208,7 +214,7 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
     const p0 = indexer?.initialPrice() ?? 0;
     return tokenRow({ address: p.token, creator: p.creator, name: p.name, symbol: p.symbol, metadata_hash: p.metadataHash, created_at: p.ts,
       price_trx: p0, mcap_trx: p0 * 1e9, progress: 0, real_trx: '0', volume_trx: 0, trades: 0, last_trade_at: null, complete: 0, migrated: 0,
-      pool: null, fee_config: null, burned: '0', creator_fees_paid_trx: 0, holder_bps: 0, reward_token: null, min_holder_balance: null, rewards_funded_trx: 0 });
+      pool: null, fee_config: null, burned: '0', creator_fees_paid_trx: 0, holder_bps: 0, reward_token: null, min_holder_balance: null, rewards_funded_trx: 0, fee_admin: p.creator, pending_fee_config: null, manual_burn: 0 });
   };
 
   app.get('/tokens', async (req) => {

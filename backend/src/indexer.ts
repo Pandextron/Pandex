@@ -8,6 +8,17 @@ const SUN = 1_000_000;
 const CURVE_SUPPLY = 800_000_000n * E18;
 const TOTAL_SUPPLY_TOKENS = 1_000_000_000;
 
+function feeCfg(a: Record<string, unknown>) {
+  const recipients = (a.recipients as string[]).map((r) => String(r).toLowerCase());
+  const bps = (a.bps as unknown[]).map((b) => Number(b));
+  return {
+    recipients: recipients
+      .map((r, i) => ({ address: /^0x0{40}$/.test(r) ? null : toBase58(r), bps: bps[i] }))
+      .filter((r) => r.address),
+    burnBps: Number(a.burnBps),
+  };
+}
+
 export interface IndexerOptions {
   launchpad: string; // base58
   startBlock: number;
@@ -241,15 +252,27 @@ export class Indexer extends EventEmitter {
       }
       case 'FeeConfigSet': {
         const token = toBase58(a.token as string);
-        const recipients = (a.recipients as string[]).map((r) => r.toLowerCase());
-        const bps = (a.bps as unknown[]).map((b) => Number(b));
-        const cfg = {
-          recipients: recipients
-            .map((r, i) => ({ address: /^0x0{40}$/.test(r) ? null : toBase58(r), bps: bps[i] }))
-            .filter((r) => r.address),
-          burnBps: Number(a.burnBps),
-        };
-        db.prepare('UPDATE tokens SET fee_config = ? WHERE address = ?').run(JSON.stringify(cfg), token);
+        db.prepare('UPDATE tokens SET fee_config = ?, holder_bps = ?, pending_fee_config = NULL WHERE address = ?')
+          .run(JSON.stringify(feeCfg(a)), Number(a.holderBps ?? 0), token);
+        return { type: 'fee_config', token, ts: ctx.ts };
+      }
+      case 'FeeConfigProposed': {
+        const token = toBase58(a.token as string);
+        db.prepare('UPDATE tokens SET pending_fee_config = ? WHERE address = ?')
+          .run(JSON.stringify({ ...feeCfg(a), holderBps: Number(a.holderBps), effectiveAt: Number(a.effectiveAt) * 1000 }), token);
+        return { type: 'fee_config', token, ts: ctx.ts };
+      }
+      case 'FeeConfigCancelled': {
+        db.prepare('UPDATE tokens SET pending_fee_config = NULL WHERE address = ?').run(toBase58(a.token as string));
+        return null;
+      }
+      case 'FeeAdminChanged': {
+        const to = String(a.to).toLowerCase();
+        db.prepare('UPDATE tokens SET fee_admin = ? WHERE address = ?').run(/^0x0{40}$/.test(to) ? null : toBase58(to), toBase58(a.token as string));
+        return null;
+      }
+      case 'BurnModeSet': {
+        db.prepare('UPDATE tokens SET manual_burn = ? WHERE address = ?').run(a.manual ? 1 : 0, toBase58(a.token as string));
         return null;
       }
       case 'HolderRewardsSet': {

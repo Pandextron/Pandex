@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS tokens (
   reward_token   TEXT,
   min_holder_balance TEXT,
   rewards_funded_trx REAL NOT NULL DEFAULT 0,
+  fee_admin      TEXT,
+  pending_fee_config TEXT,
+  manual_burn    INTEGER NOT NULL DEFAULT 0,
   hidden         INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS tokens_created ON tokens(created_at DESC);

@@ -35,11 +35,17 @@ const schema = z.object({
   // ---- keeper (optional): a hot key that can only trigger distributions, conversions and pool pre-creation
   KEEPER_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
   MIGRATOR_ADDRESS: z.string().optional(),
+  /** PandexZap (pay with USDT). Shown to the site via /config. */
+  ZAP_ADDRESS: z.string().optional(),
   REWARDS_VAULT_ADDRESS: z.string().optional(),
   KEEPER_INTERVAL_MS: z.coerce.number().int().min(10_000).default(300_000),
   KEEPER_DISTRIBUTE_MIN_TRX: z.coerce.number().nonnegative().default(20),
   KEEPER_CONVERT_MIN_TRX: z.coerce.number().nonnegative().default(50),
   KEEPER_PRECREATE_PROGRESS: z.coerce.number().min(0).max(1).default(0.8),
+  /** How often each token is checked for automatic holder payouts / DEX fee collection. */
+  KEEPER_PAYOUT_EVERY_MS: z.coerce.number().int().min(60_000).default(3_600_000),
+  KEEPER_COLLECT_EVERY_MS: z.coerce.number().int().min(60_000).default(6 * 3_600_000),
+  KEEPER_BURN_MIN_TRX: z.coerce.number().nonnegative().default(5),
 });
 
 export type Config = z.infer<typeof schema> & { DB_PATH: string };

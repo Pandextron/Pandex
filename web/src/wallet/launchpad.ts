@@ -15,12 +15,17 @@ export function useLaunchpad() {
   const { address, signTransaction } = useWallet();
   const tw = useMemo(() => new TronWeb({ fullHost: config.tronNode }), []);
 
-  const call = useCallback(
-    async (fn: string, params: { type: string; value: unknown }[], callValueSun = 0) => {
+  const callOn = useCallback(
+    async (contract: string, fn: string, params: { type: string; value: unknown }[], callValueSun = 0) => {
       if (!address) throw new Error('Connect a wallet first');
-      if (!config.launchpad) throw new Error('Launchpad address not configured');
+      if (!contract) throw new Error('Contract address not configured');
+      // Dry-run first so a doomed transaction never costs the user anything.
+      const sim = await tw.transactionBuilder.triggerConstantContract(contract, fn, { callValue: callValueSun }, params, address).catch(() => null);
+      const simRet = (sim?.transaction as unknown as { ret?: { ret?: string }[] } | undefined)?.ret;
+      // Only trust a dry-run failure that carries a revert reason (not node-side limits).
+      if (sim && simRet?.some((x) => x.ret === 'FAILED') && sim.constant_result?.[0]?.startsWith('08c379a0')) throw new Error(explainRevert(sim.constant_result[0]));
       const { transaction, result } = await tw.transactionBuilder.triggerSmartContract(
-        config.launchpad,
+        contract,
         fn,
         { feeLimit: FEE_LIMIT, callValue: callValueSun },
         params,
@@ -33,6 +38,19 @@ export function useLaunchpad() {
       return sent.txid as string;
     },
     [address, signTransaction, tw],
+  );
+  const call = useCallback(
+    (fn: string, params: { type: string; value: unknown }[], callValueSun = 0) => callOn(config.launchpad, fn, params, callValueSun),
+    [callOn],
+  );
+
+  /** Read-only call; returns the raw hex result ('' on failure). */
+  const read = useCallback(
+    async (contract: string, fn: string, params: { type: string; value: unknown }[] = [], from?: string) => {
+      const r = await tw.transactionBuilder.triggerConstantContract(contract, fn, {}, params, from ?? contract);
+      return r.constant_result?.[0] ?? '';
+    },
+    [tw],
   );
 
   /** Read-only quote straight from the contract (no wallet needed). */
@@ -204,10 +222,158 @@ export function useLaunchpad() {
     [tw],
   );
 
-  return { quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, tokenBalance, trxBalance, waitTx, claimable, claimRewards, creatorPot, tw };
+  // ---------------------------------------------------------------- fee admin (v3)
+  const tok = (token: string) => [{ type: 'address', value: token }];
+  const word = (hex: string, i: number) => hex.slice(i * 64, (i + 1) * 64);
+  const asAddr = (w: string) => TronWeb.address.fromHex('41' + w.slice(-40));
+  const adminState = useCallback(
+    async (token: string): Promise<AdminState> => {
+      const L = config.launchpad;
+      const [admin, pendingAdmin, last, inactive, manual, vault, since, pend, maxHold, inact] = await Promise.all([
+        read(L, 'feeAdmin(address)', tok(token)),
+        read(L, 'pendingFeeAdmin(address)', tok(token)),
+        read(L, 'lastActive(address)', tok(token)),
+        read(L, 'isInactive(address)', tok(token)),
+        read(L, 'manualBurn(address)', tok(token)),
+        read(L, 'burnReserve(address)', tok(token)),
+        read(L, 'burnSince(address)', tok(token)),
+        read(L, 'pendingFeeConfig(address)', tok(token)),
+        read(L, 'burnMaxHold()'),
+        read(L, 'inactivityPeriod()'),
+      ]);
+      const n = (h: string) => (h ? BigInt('0x' + h) : 0n);
+      const z = (a: string) => (a === ZERO_ADDRESS ? null : a);
+      let pending: AdminState['pending'] = null;
+      if (pend && n(word(pend, 8)) > 0n) {
+        const recipients = [0, 1, 2].map((i) => ({ address: asAddr(word(pend, i)), bps: Number(n(word(pend, 3 + i))) })).filter((r) => r.address !== ZERO_ADDRESS);
+        pending = { recipients, burnBps: Number(n(word(pend, 6))), holderBps: Number(n(word(pend, 7))), effectiveAt: Number(n(word(pend, 8))) * 1000 };
+      }
+      return {
+        feeAdmin: admin ? z(asAddr(admin)) : null,
+        pendingAdmin: pendingAdmin ? z(asAddr(pendingAdmin)) : null,
+        lastActive: Number(n(last)) * 1000,
+        inactive: n(inactive) === 1n,
+        manualBurn: n(manual) === 1n,
+        burnVault: n(vault),
+        burnSince: Number(n(since)) * 1000,
+        burnMaxHoldMs: Number(n(maxHold)) * 1000,
+        inactivityMs: Number(n(inact)) * 1000,
+        pending,
+      };
+    },
+    [read],
+  );
+  const proposeFeeConfig = useCallback(
+    (token: string, f: FeeRouting) => {
+      validateFeeRouting(f);
+      return call('proposeFeeConfig(address,address[],uint16[],uint16,uint16)', [
+        { type: 'address', value: token },
+        { type: 'address[]', value: f.recipients.map((r) => r.address) },
+        { type: 'uint16[]', value: f.recipients.map((r) => r.bps) },
+        { type: 'uint16', value: f.burnBps },
+        { type: 'uint16', value: f.holderBps ?? 0 },
+      ]);
+    },
+    [call],
+  );
+  const adminCall = useCallback((fn: string, token: string, extra: { type: string; value: unknown }[] = []) => call(fn, [...tok(token), ...extra]), [call]);
+
+  /** Network fee the user would pay for a call, using their free energy/bandwidth first (sun). */
+  const estimateFee = useCallback(
+    async (contract: string, fn: string, params: { type: string; value: unknown }[], from: string) => {
+      const [sim, res, chain] = await Promise.all([
+        tw.transactionBuilder.triggerConstantContract(contract, fn, {}, params, from),
+        tw.trx.getAccountResources(from).catch(() => ({} as Record<string, number>)),
+        tw.trx.getChainParameters().catch(() => [] as { key: string; value?: number }[]),
+      ]);
+      const energy = Number((sim as { energy_used?: number }).energy_used ?? 0);
+      const r = res as Record<string, number>;
+      const freeEnergy = Math.max(0, (r.EnergyLimit ?? 0) - (r.EnergyUsed ?? 0));
+      const energyPrice = (chain as { key: string; value?: number }[]).find((p) => p.key === 'getEnergyFee')?.value ?? 100;
+      const freeBw = Math.max(0, (r.freeNetLimit ?? 0) - (r.freeNetUsed ?? 0)) + Math.max(0, (r.NetLimit ?? 0) - (r.NetUsed ?? 0));
+      const bwCost = freeBw >= 350 ? 0 : 350_000; // ~350 bytes x 1000 sun
+      return BigInt(Math.max(0, energy - freeEnergy) * energyPrice + bwCost);
+    },
+    [tw],
+  );
+
+  /** Automatic payout terms for a reward token ('TRX' or address), from the rewards vault. */
+  const payoutTerms = useCallback(
+    async (rewardToken: string) => {
+      const vaultHex = await read(config.launchpad, 'rewardsVault()');
+      if (!vaultHex) return null;
+      const vault = asAddr(vaultHex);
+      if (vault === ZERO_ADDRESS) return null;
+      const h = await read(vault, 'payoutTerms(address)', [{ type: 'address', value: rewardToken === 'TRX' ? ZERO_ADDRESS : rewardToken }]);
+      if (!h) return null;
+      const minPayout = BigInt('0x' + word(h, 0)), fee = BigInt('0x' + word(h, 1));
+      return minPayout > 0n ? { minPayout, fee } : null;
+    },
+    [read],
+  );
+
+  // ---------------------------------------------------------------- pay with a token (zap)
+  /** Approve (once) and buy with an allowlisted token such as USDT. Returns the buy txid. */
+  const buyWithToken = useCallback(
+    async (zap: string, inToken: string, amountRaw: bigint, token: string, minTrx: bigint, minTokensOut: bigint, onStep?: (s: string) => void) => {
+      if (!address) throw new Error('Connect a wallet first');
+      const allowance = BigInt('0x' + ((await read(inToken, 'allowance(address,address)', [{ type: 'address', value: address }, { type: 'address', value: zap }], address)) || '0'));
+      if (allowance < amountRaw) {
+        onStep?.('Approve the token in your wallet (one time)…');
+        const id = await callOn(inToken, 'approve(address,uint256)', [{ type: 'address', value: zap }, { type: 'uint256', value: (2n ** 256n - 1n).toString() }]);
+        await waitTx(id);
+      }
+      onStep?.('Confirm the buy in your wallet…');
+      return callOn(zap, 'buyWithToken(address,uint256,address,uint256,uint256,uint256)', [
+        { type: 'address', value: inToken },
+        { type: 'uint256', value: amountRaw.toString() },
+        { type: 'address', value: token },
+        { type: 'uint256', value: minTrx.toString() },
+        { type: 'uint256', value: minTokensOut.toString() },
+        { type: 'uint256', value: deadline() },
+      ]);
+    },
+    [address, callOn, read, waitTx],
+  );
+
+  /** Spot TRX out for `amountRaw` of inToken through the zap's pool (before fees/impact). */
+  const zapSpotTrx = useCallback(
+    async (zap: string, inToken: string, amountRaw: bigint) => {
+      const [fHex, wHex, feeHex] = await Promise.all([read(zap, 'factory()'), read(zap, 'wtrx()'), read(zap, 'routeFee(address)', [{ type: 'address', value: inToken }])]);
+      const fee = Number(BigInt('0x' + (feeHex || '0')));
+      if (!fee) throw new Error('Paying with this token is not enabled');
+      const wtrx = asAddr(wHex);
+      const pool = asAddr(await read(asAddr(fHex), 'getPool(address,address,uint24)', [{ type: 'address', value: inToken }, { type: 'address', value: wtrx }, { type: 'uint24', value: fee }]));
+      const s0 = await read(pool, 'slot0()');
+      const t0 = asAddr(await read(pool, 'token0()'));
+      const sqrtP = BigInt('0x' + word(s0, 0));
+      const Q192 = 2n ** 192n;
+      const out = t0 === inToken ? (amountRaw * sqrtP * sqrtP) / Q192 : (amountRaw * Q192) / (sqrtP * sqrtP);
+      return (out * (1_000_000n - BigInt(fee))) / 1_000_000n; // minus the pool fee
+    },
+    [read],
+  );
+
+  return {
+    quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, tokenBalance, trxBalance, waitTx, claimable, claimRewards, creatorPot, tw,
+    adminState, proposeFeeConfig, adminCall, estimateFee, payoutTerms, buyWithToken, zapSpotTrx, read,
+  };
 }
 
 const ZERO_ADDRESS = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb';
+
+export interface AdminState {
+  feeAdmin: string | null; // null = renounced
+  pendingAdmin: string | null;
+  lastActive: number; // ms
+  inactive: boolean;
+  manualBurn: boolean;
+  burnVault: bigint; // sun
+  burnSince: number; // ms, 0 = empty
+  burnMaxHoldMs: number;
+  inactivityMs: number;
+  pending: { recipients: { address: string; bps: number }[]; burnBps: number; holderBps: number; effectiveAt: number } | null;
+}
 
 export interface FeeRouting {
   recipients: { address: string; bps: number }[];
@@ -264,6 +430,15 @@ export function explainRevert(hex?: string): string {
     'create fee': 'Not enough TRX for the launch fee.',
     'paused': 'New launches are temporarily paused.',
     'nothing to claim': 'Nothing to claim yet.',
+    'fee admin': 'Only the token\'s fee admin can do this.',
+    'holder share can only go up': 'The holder rewards share can only stay the same or go up.',
+    'no rewards on this token': 'This token was launched without holder rewards, so it can\'t add them.',
+    'not due': 'The 24-hour waiting period is not over yet.',
+    'held by fee admin': 'The fee admin is holding these burns (at most 7 days).',
+    'vault empty': 'Nothing in the burn vault.',
+    'graduating': 'The curve is complete. Burns resume on SunSwap after graduation.',
+    'not pending': 'This wallet was not offered the fee admin role.',
+    'nothing pending': 'No routing change is scheduled.',
   };
   return map[reason] ?? (reason ? `Transaction would fail: ${reason}` : 'Transaction would fail (the contract rejected it).');
 }

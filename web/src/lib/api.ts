@@ -40,6 +40,11 @@ export interface Token {
     minHolderBalance: string;
     fundedTrx: number;
   } | null;
+  admin?: {
+    feeAdmin: string | null;
+    pendingFeeConfig: { recipients: { address: string; bps: number }[]; burnBps: number; holderBps: number; effectiveAt: number } | null;
+    manualBurn: boolean;
+  };
 }
 
 export interface RewardTokenInfo { symbol: string; address: string; decimals: number }
@@ -59,7 +64,7 @@ export interface Trade {
 
 export interface Candle { t: number; o: number; h: number; l: number; c: number; v: number }
 export interface Holder { holder: string; amount: string; isCurve: boolean }
-export interface AppConfig { launchpad: string; trxUsd: number; maxImageBytes: number; rewardTokens: RewardTokenInfo[] }
+export interface AppConfig { launchpad: string; trxUsd: number; maxImageBytes: number; rewardTokens: RewardTokenInfo[]; zap?: string | null }
 
 export class ApiError extends Error {
   status: number;

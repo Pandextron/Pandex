@@ -45,11 +45,16 @@ await send(owner, wc, 'deposit', [], { callValue: Number(200_000n * SUN) });
 await send(owner, wc, 'approve', [helper.address, (2n ** 255n).toString()]);
 await send(owner, await owner.contract(A.V3LiquidityHelper.abi, helper.address), 'addFullRange', [poolAddr, '50000000000']);
 await send(owner, await owner.contract(A.PandexRewards.abi, vault.address), 'allowRewardToken', [tusd.address, 3000]);
+const vc = await owner.contract(A.PandexRewards.abi, vault.address);
+await send(owner, vc, 'setPayoutTerms', ['T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', (2n * SUN).toString(), (100_000n).toString()]); // TRX: auto at 2 TRX, 0.1 fee
+await send(owner, vc, 'setPayoutTerms', [tusd.address, (2n * SUN).toString(), (100_000n).toString()]);
+const zap = await deploy(owner, A.PandexZap, [factory.address, wtrx.address, pad.address]);
+await send(owner, await owner.contract(A.PandexZap.abi, zap.address), 'setRoute', [tusd.address, 3000]);
 
 const out = {
   network: 'local', node: NODE, launchpad: pad.address, startBlock: pad.receipt.blockNumber,
   migrator: mig.address, rewardsVault: vault.address, rewardTokenFactory: rfac.address, keeper: owner.defaultAddress.base58,
-  v3Factory: factory.address, wtrx: wtrx.address, treasury, testRewardToken: tusd.address, keeperKey: keys[0],
+  v3Factory: factory.address, wtrx: wtrx.address, treasury, testRewardToken: tusd.address, keeperKey: keys[0], zap: zap.address,
 };
 fs.mkdirSync(path.join(ROOT, 'deployments'), { recursive: true });
 fs.writeFileSync(path.join(ROOT, 'deployments', 'local.json'), JSON.stringify(out, null, 2));

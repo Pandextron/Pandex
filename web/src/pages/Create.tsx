@@ -177,7 +177,7 @@ export function Create() {
 
       <div style={{ height: 16 }} />
       <Panel title="Creator fees" right={<span className="chip">0.5% of every trade</span>}>
-        <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>Choose where your creator share goes. <b>Locked forever at launch.</b></p>
+        <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>Choose where your creator share goes: your wallet, a marketing or team wallet, buyback &amp; burn, holders. You stay the <b>fee admin</b>: you can change it later (24-hour public delay), hand it to a new team, or renounce it.</p>
         <div className="split-bar" style={{ marginBottom: 12 }}>
           {recipients.length === 0 ? <i style={{ width: 100 - burnPct - holderPct + '%', background: COLORS[0] }} /> : recipients.map((r, i) => <i key={i} style={{ width: (Number(r.pct) || 0) + '%', background: COLORS[i] }} />)}
           {holderPct > 0 && <i style={{ width: holderPct + '%', background: '#ffd24a' }} />}
@@ -254,7 +254,7 @@ export function Create() {
       <div className="facet panel row" style={{ flexWrap: 'wrap' }}>
         <div className="mono" style={{ fontSize: 13 }}>
           <div>Launch fee <b>{CREATE_FEE_TRX} TRX</b>{Number(initialBuy) > 0 && <> + first buy <b>{initialBuy} TRX</b></>}</div>
-          <div className="dim" style={{ fontSize: 11 }}>Name, ticker and fee routing can't be changed after launch.</div>
+          <div className="dim" style={{ fontSize: 11 }}>Name and ticker can't be changed after launch. Fee routing changes take 24 hours to go live, and the holder share can only go up.</div>
         </div>
         <div className="spacer" />
         <button className="btn btn-red" style={{ minWidth: 260 }} disabled={!connected || !!formError || busy} onClick={launch}>

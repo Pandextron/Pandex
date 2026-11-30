@@ -7,6 +7,9 @@ import type { Config } from './config.js';
  *  1. distributeCreatorFees(token) when a token's creator pot passes a threshold (pays creators, holders, burns)
  *  2. PandexRewards.convert(token, minOut) when a token's holder-reward pot (non-TRX rewards) passes a threshold
  *  3. migrator.createPool(token) when a curve passes ~80%, so graduation stays cheap and under TRON's CPU cap
+ *  4. launchpad.burnPending(token) when a burn vault may be fired (auto mode, expired hold, inactive admin)
+ *  5. rewardToken.payout(holders) for holders whose rewards reached the automatic payout minimum
+ *  6. migrator.collectFees(token) for graduated tokens, periodically
  * The keeper key has no access to funds: the contracts only let it trigger these actions.
  */
 const SUN = 1_000_000;
@@ -19,6 +22,7 @@ export class Keeper {
   private tw: TronWeb;
   private failures = new Map<string, number>(); // backoff per action
   private running = false;
+  private lastRun = new Map<string, number>(); // periodic jobs per token
 
   constructor(private db: DB, private cfg: Config, private log: (msg: string, extra?: object) => void) {
     this.tw = new TronWeb({ fullHost: cfg.TRON_NODE, privateKey: cfg.KEEPER_KEY!, headers: cfg.TRONGRID_API_KEY ? { 'TRON-PRO-API-KEY': cfg.TRONGRID_API_KEY } : {} });
@@ -60,8 +64,8 @@ export class Keeper {
 
   async tick() {
     const tokens = this.db
-      .prepare(`SELECT address, progress, complete, migrated, holder_bps, reward_token FROM tokens WHERE hidden = 0 ORDER BY last_trade_at DESC NULLS LAST LIMIT 300`)
-      .all() as { address: string; progress: number; complete: number; migrated: number; holder_bps: number; reward_token: string | null }[];
+      .prepare(`SELECT address, progress, complete, migrated, pool, holder_bps, reward_token, min_holder_balance FROM tokens WHERE hidden = 0 ORDER BY last_trade_at DESC NULLS LAST LIMIT 300`)
+      .all() as { address: string; progress: number; complete: number; migrated: number; pool: string | null; holder_bps: number; reward_token: string | null; min_holder_balance: string | null }[];
     const launchpad = this.cfg.LAUNCHPAD_ADDRESS;
 
     for (const t of tokens) {
@@ -96,6 +100,67 @@ export class Keeper {
           this.failures.set(kp, Number.MAX_SAFE_INTEGER); // once is enough (idempotent on-chain anyway)
         } catch (e) { this.fail(kp); this.log('keeper createPool failed', { token: t.address, err: String(e) }); }
       }
+
+      // 4. fire burn vaults that anyone may fire now (simulated first, so held burns are left alone)
+      const kb = 'burn:' + t.address;
+      if (!this.skip(kb)) {
+        try {
+          const vault = Number(BigInt('0x' + ((await this.read(launchpad, 'burnReserve(address)', [{ type: 'address', value: t.address }])) || '0'))) / SUN;
+          if (vault >= this.cfg.KEEPER_BURN_MIN_TRX && (await this.simulate(launchpad, 'burnPending(address)', [{ type: 'address', value: t.address }]))) {
+            await this.send(launchpad, 'burnPending(address)', [{ type: 'address', value: t.address }], `burn ${t.address} (${vault} TRX)`);
+          }
+        } catch (e) { this.fail(kb); this.log('keeper burn failed', { token: t.address, err: String(e) }); }
+      }
+
+      // 5. automatic holder payouts
+      if (t.holder_bps > 0 && this.due('payout:' + t.address, this.cfg.KEEPER_PAYOUT_EVERY_MS)) {
+        try { await this.payouts(t); } catch (e) { this.log('keeper payout failed', { token: t.address, err: String(e) }); }
+      }
+
+      // 6. collect DEX fees of graduated tokens (TRX side feeds the creator pot)
+      if (mig && t.migrated && this.due('collect:' + t.address, this.cfg.KEEPER_COLLECT_EVERY_MS)) {
+        try { await this.send(mig, 'collectFees(address)', [{ type: 'address', value: t.address }], `collect fees ${t.address}`); }
+        catch (e) { this.log('keeper collect failed', { token: t.address, err: String(e) }); }
+      }
+    }
+  }
+
+  private due(key: string, every: number) {
+    const last = this.lastRun.get(key) ?? 0;
+    if (Date.now() - last < every) return false;
+    this.lastRun.set(key, Date.now());
+    return true;
+  }
+
+  /** Dry-run a state-changing call; true if it would succeed. */
+  private async simulate(contract: string, sig: string, params: { type: string; value: unknown }[]) {
+    const r = await this.tw.transactionBuilder.triggerConstantContract(contract, sig, {}, params, this.tw.defaultAddress.base58 as string);
+    const ret = (r.transaction as unknown as { ret?: { ret?: string }[] } | undefined)?.ret;
+    return Boolean(r.result?.result) && !ret?.some((x) => x.ret === 'FAILED');
+  }
+
+  private async payouts(t: { address: string; pool: string | null; reward_token: string | null; min_holder_balance: string | null }) {
+    const vault = this.cfg.REWARDS_VAULT_ADDRESS;
+    if (!vault) return;
+    const rt = !t.reward_token || t.reward_token === 'TRX' ? 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb' : t.reward_token;
+    const terms = await this.read(vault, 'payoutTerms(address)', [{ type: 'address', value: rt }]);
+    const minPayout = BigInt('0x' + (terms.slice(0, 64) || '0'));
+    const fee = BigInt('0x' + (terms.slice(64, 128) || '0'));
+    if (minPayout === 0n) return;
+    const floor = fee * 10n > minPayout ? fee * 10n : minPayout;
+    const skipAddr = new Set([this.cfg.LAUNCHPAD_ADDRESS, t.pool, this.cfg.MIGRATOR_ADDRESS, vault, 'T9yD14Nj9j7xAB4dbGeiX9h8upfCg3PBbY']);
+    const minBal = BigInt(t.min_holder_balance ?? '0');
+    const holders = (this.db.prepare(`SELECT holder, amount FROM balances WHERE token = ? AND amount != '0'`).all(t.address) as { holder: string; amount: string }[])
+      .filter((h) => !skipAddr.has(h.holder) && BigInt(h.amount) >= minBal)
+      .slice(0, 500);
+    const due: string[] = [];
+    for (const h of holders) {
+      const c = BigInt('0x' + ((await this.read(t.address, 'claimable(address)', [{ type: 'address', value: h.holder }])) || '0'));
+      if (c >= floor) due.push(h.holder);
+    }
+    for (let i = 0; i < due.length; i += 40) {
+      const batch = due.slice(i, i + 40);
+      await this.send(t.address, 'payout(address[])', [{ type: 'address[]', value: batch }], `payout ${t.address} to ${batch.length} holders`);
     }
   }
 
