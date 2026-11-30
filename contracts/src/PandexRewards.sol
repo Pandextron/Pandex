@@ -25,6 +25,14 @@ contract PandexRewards {
     mapping(address => uint24) public rewardPoolFee;
     mapping(address => uint256) public pot; // launched token => TRX waiting for conversion
 
+    struct PayoutTerms {
+        uint128 minPayout; // smallest automatic payout, in reward-token units (0 = automatic payouts off)
+        uint128 fee;       // flat fee per automatic payout, paid to whoever runs it
+    }
+    /// @notice reward token (address(0) = TRX) => automatic payout terms. Fee is capped at 10% of minPayout
+    ///         here and again in the token contract.
+    mapping(address => PayoutTerms) public payoutTerms;
+
     address private _activePool;
     address private _activeOut;
     uint256 private _lock = 1;
@@ -33,6 +41,7 @@ contract PandexRewards {
     event Deposited(address indexed token, uint256 trx);
     event Converted(address indexed token, uint256 trxIn, uint256 rewardOut);
     event KeeperSet(address keeper);
+    event PayoutTermsSet(address indexed rewardToken, uint128 minPayout, uint128 fee);
     event LaunchpadSet(address launchpad);
     event OwnershipTransferred(address indexed from, address indexed to);
 
@@ -72,6 +81,12 @@ contract PandexRewards {
         if (fee != 0) require(factory.getPool(rewardToken, address(wtrx), fee) != address(0), "no pool");
         rewardPoolFee[rewardToken] = fee;
         emit RewardTokenAllowed(rewardToken, fee);
+    }
+
+    function setPayoutTerms(address rewardToken, uint128 minPayout, uint128 fee) external onlyOwner {
+        require(uint256(fee) * 10 <= minPayout, "fee above 10%");
+        payoutTerms[rewardToken] = PayoutTerms(minPayout, fee);
+        emit PayoutTermsSet(rewardToken, minPayout, fee);
     }
 
     function setKeeper(address k) external onlyOwner {

@@ -13,6 +13,10 @@ interface IPandexRewards {
     function deposit(address token) external payable;
 }
 
+interface IMigratorBuyback {
+    function buyback(address token) external payable returns (uint256 spent, uint256 burned);
+}
+
 interface IRewardToken {
     function exclude(address account) external;
     function distributeTRX() external payable;
@@ -29,10 +33,15 @@ interface IRewardToken {
 ///      - Owner powers: pause NEW launches only; set the migrator ONCE; transfer ownership.
 ///      - Fees are pull/distribute based, TRX transfers happen after state updates, all mutating
 ///        entry points are nonReentrant.
-///      Creator fee routing (chosen at launch, immutable): up to 3 recipient wallets plus an optional
-///      buyback-and-burn share and an optional holder-rewards share (paid in TRX or an allowlisted reward
-///      token, claimed by holders above a minimum balance). Trades only add to one per-token pot (cheap);
-///      anyone can trigger distribution.
+///      Creator fee routing: up to 3 recipient wallets plus an optional buyback-and-burn share and an optional
+///      holder-rewards share (paid in TRX or an allowlisted reward token, claimed or auto-paid to holders above a
+///      minimum balance). Trades only add to one per-token pot (cheap); anyone can trigger distribution.
+///      Each token has a FEE ADMIN (the creator at launch) who can:
+///        - change the routing, effective after a 24h public delay; the holder share can only go UP
+///        - hand the role to another wallet (two-step), or renounce it (routing frozen forever)
+///        - hold burns and fire them when it wants (max 7 days, then anyone can fire them)
+///      If the fee admin does nothing on-chain for 30 days, the wallet share is redirected to holders and burn
+///      until it becomes active again. Pandex (the owner) has NO power over any token's fees or routing.
 contract PandexLaunchpad {
     // ---------------------------------------------------------------- constants (fixed at deploy)
     uint256 public constant TOTAL_SUPPLY = 1_000_000_000e18;
@@ -76,12 +85,24 @@ contract PandexLaunchpad {
     mapping(address => Curve) public curves;
     mapping(address => FeeConfig) internal _feeConfig;
     mapping(address => uint256) public creatorPot; // per token, undistributed creator fees
-    mapping(address => uint256) public burnReserve; // per token, burn share waiting for graduation
+    mapping(address => uint256) public burnReserve; // per token, burn share waiting to be fired (the burn vault)
     mapping(address => uint256) public owed;        // TRX that could not be pushed to a recipient
     mapping(address => address) public rewardTokenOf; // reward-type tokens: token => reward token (TRX = address(1) marker)
     mapping(address => bool) public isRewardToken;
     uint256 public protocolFees;
     uint256 public tokenCount;
+
+    // fee admin
+    struct PendingConfig {
+        FeeConfig fc;
+        uint64 effectiveAt; // 0 = nothing pending
+    }
+    mapping(address => address) public feeAdmin;        // address(0) = renounced
+    mapping(address => address) public pendingFeeAdmin; // two-step handover
+    mapping(address => uint64) public lastActive;       // last fee-admin action
+    mapping(address => PendingConfig) internal _pending;
+    mapping(address => bool) public manualBurn;         // true: burns wait for the admin (max BURN_MAX_HOLD)
+    mapping(address => uint64) public burnSince;        // when the burn vault last went from empty to non-empty
 
     address public owner;
     address public migrator; // settable once
@@ -90,7 +111,13 @@ contract PandexLaunchpad {
 
     // ---------------------------------------------------------------- events
     event TokenCreated(address indexed token, address indexed creator, string name, string symbol, bytes32 metadataHash);
-    event FeeConfigSet(address indexed token, address[3] recipients, uint16[3] bps, uint16 burnBps);
+    event FeeConfigSet(address indexed token, address[3] recipients, uint16[3] bps, uint16 burnBps, uint16 holderBps);
+    event FeeConfigProposed(address indexed token, address[3] recipients, uint16[3] bps, uint16 burnBps, uint16 holderBps, uint64 effectiveAt);
+    event FeeConfigCancelled(address indexed token);
+    event FeeAdminTransferStarted(address indexed token, address indexed from, address indexed to);
+    event FeeAdminChanged(address indexed token, address indexed from, address indexed to); // to == 0: renounced
+    event BurnModeSet(address indexed token, bool manual);
+    event InactiveRedirect(address indexed token, uint256 amount);
     event HolderRewardsSet(address indexed token, uint16 holderBps, address rewardToken, uint256 minHolderBalance);
     event HolderRewardsFunded(address indexed token, uint256 trx);
     event Trade(
@@ -124,6 +151,13 @@ contract PandexLaunchpad {
 
     modifier onlyOwner() {
         require(msg.sender == owner, "owner");
+        _;
+    }
+
+    /// @dev Fee-admin action: also refreshes the activity timestamp.
+    modifier onlyFeeAdmin(address token) {
+        require(msg.sender == feeAdmin[token] && msg.sender != address(0), "fee admin");
+        lastActive[token] = uint64(block.timestamp);
         _;
     }
 
@@ -212,6 +246,20 @@ contract PandexLaunchpad {
         if (refund > 0) _sendTrx(msg.sender, refund);
     }
 
+    /// @notice Buy for another wallet (used by the pay-with-token zap). Tokens and any refund go to `recipient`.
+    function buyFor(address token, address recipient, uint256 minTokensOut, uint256 deadline)
+        external
+        payable
+        nonReentrant
+        beforeDeadline(deadline)
+        returns (uint256 tokensOut)
+    {
+        require(recipient != address(0), "recipient");
+        uint256 refund;
+        (tokensOut, refund) = _buyTo(token, recipient, msg.value, minTokensOut);
+        if (refund > 0) _sendTrx(recipient, refund);
+    }
+
     /// @notice Sell tokens back to the curve. No approve needed: the launchpad pulls from msg.sender only.
     function sell(address token, uint256 tokenAmount, uint256 minTrxOut, uint256 deadline)
         external
@@ -244,8 +292,8 @@ contract PandexLaunchpad {
     }
 
     // ---------------------------------------------------------------- graduation
-    /// @notice Anyone can graduate a completed curve. Sends raised TRX (minus migration fee, plus any
-    ///         unspent burn share, which deepens liquidity) and the reserved tokens to the migrator.
+    /// @notice Anyone can graduate a completed curve. Sends raised TRX (minus migration fee) and the reserved
+    ///         tokens to the migrator. The burn vault stays and is spent buying back on the DEX afterwards.
     function graduate(address token) external nonReentrant returns (address pool) {
         Curve storage c = curves[token];
         require(c.complete && !c.migrated, "not ready");
@@ -258,8 +306,6 @@ contract PandexLaunchpad {
         trxAmount -= mFee;
         protocolFees += mFee;
         c.realTrx = 0;
-        trxAmount += burnReserve[token];
-        burnReserve[token] = 0;
 
         bool rewards = isRewardToken[token];
         PandexToken(token).openTransfers();
@@ -271,51 +317,196 @@ contract PandexLaunchpad {
     }
 
     // ---------------------------------------------------------------- creator fees
-    /// @notice Anyone can distribute a token's creator fees according to its immutable fee config.
-    ///         Burn share: while the curve is live it buys tokens and sends them to the burn address;
-    ///         once complete it is held and added to the DEX liquidity at graduation; after graduation
-    ///         it is paid to the wallet recipients instead.
+    /// @notice Anyone can distribute a token's creator fees according to its fee config.
+    ///         Holder share -> rewards; burn share -> burn vault (fired now unless the admin holds burns);
+    ///         wallet share -> recipients, or to holders + burn while the fee admin is inactive.
     function distributeCreatorFees(address token) external nonReentrant {
         Curve storage c = curves[token];
         require(c.creator != address(0), "unknown token");
+        _applyDueConfig(token);
         uint256 pot = creatorPot[token];
         require(pot > 0, "nothing");
         creatorPot[token] = 0;
         FeeConfig memory fc = _feeConfig[token];
 
-        // Holder rewards first (TRX straight into the token for claiming, or to the vault for conversion).
         uint256 toHolders = (pot * fc.holderBps) / BPS;
+        uint256 toBurn = (pot * fc.burnBps) / BPS;
+        uint256 toWallets = pot - toHolders - toBurn;
+        bool inactive = isInactive(token);
+        if (toWallets > 0 && (inactive || fc.recipients[0] == address(0))) {
+            // Abandoned (or no wallets): split the wallet share between holders and burn by their weights.
+            uint256 hb = fc.holderBps;
+            uint256 extra = hb == 0 ? 0 : (toWallets * hb) / (hb + fc.burnBps);
+            toHolders += extra;
+            toBurn += toWallets - extra;
+            if (inactive) emit InactiveRedirect(token, toWallets);
+            toWallets = 0;
+        }
+
         if (toHolders > 0) {
             if (rewardTokenOf[token] == address(1)) IRewardToken(token).distributeTRX{value: toHolders}();
             else rewardsVault.deposit{value: toHolders}(token);
             emit HolderRewardsFunded(token, toHolders);
         }
-        // After graduation there is no curve to buy back on: the burn share goes to the wallets.
-        uint256 toBurn = c.migrated ? 0 : (pot * fc.burnBps) / BPS;
-        uint256 toWallets = pot - toHolders - toBurn;
 
         if (toBurn > 0) {
-            if (c.complete) burnReserve[token] += toBurn; // added to DEX liquidity at graduation
-            else _buybackBurn(token, toBurn);
+            _addToBurnVault(token, toBurn);
+            if (!manualBurn[token] || inactive) _fireBurn(token, burnReserve[token]);
         }
 
         if (toWallets > 0) {
             uint256 walletBps = BPS - fc.burnBps - fc.holderBps; // sum of recipient bps
-            if (walletBps == 0) {
-                _payOrOwe(token, c.creator, toWallets); // 100%-burn token after graduation
-            } else {
-                uint256 paid;
-                for (uint256 i = 0; i < MAX_RECIPIENTS; i++) {
-                    address r = fc.recipients[i];
-                    if (r == address(0)) break;
-                    bool last = i + 1 == MAX_RECIPIENTS || fc.recipients[i + 1] == address(0);
-                    uint256 amt = last ? toWallets - paid : (toWallets * fc.bps[i]) / walletBps;
-                    paid += amt;
-                    _payOrOwe(token, r, amt);
-                }
+            uint256 paid;
+            for (uint256 i = 0; i < MAX_RECIPIENTS; i++) {
+                address r = fc.recipients[i];
+                if (r == address(0)) break;
+                bool last = i + 1 == MAX_RECIPIENTS || fc.recipients[i + 1] == address(0);
+                uint256 amt = last ? toWallets - paid : (toWallets * fc.bps[i]) / walletBps;
+                paid += amt;
+                _payOrOwe(token, r, amt);
             }
         }
         emit CreatorFeesDistributed(token, toWallets, toBurn);
+    }
+
+    // ---------------------------------------------------------------- burn vault
+    /// @notice Fee admin fires (part of) the burn vault now: buys on the curve, or on the DEX after graduation
+    ///         (each DEX buyback moves the price at most ~3%; what is not spent stays in the vault).
+    function burnNow(address token, uint256 amount) external nonReentrant onlyFeeAdmin(token) {
+        uint256 v = burnReserve[token];
+        if (amount == 0 || amount > v) amount = v;
+        require(amount > 0, "vault empty");
+        require(_fireBurn(token, amount), "graduating");
+    }
+
+    /// @notice Anyone can fire the burn vault when burns are automatic, the fee admin is inactive or renounced,
+    ///         or the vault has been held for BURN_MAX_HOLD.
+    function burnPending(address token) external nonReentrant {
+        uint256 v = burnReserve[token];
+        require(v > 0, "vault empty");
+        require(
+            !manualBurn[token] || isInactive(token) || feeAdmin[token] == address(0) || block.timestamp >= uint256(burnSince[token]) + burnMaxHold(),
+            "held by fee admin"
+        );
+        require(_fireBurn(token, v), "graduating");
+    }
+
+    /// @notice Migrator returns the part of a DEX buyback it could not spend (price limit).
+    function refundBurn(address token) external payable {
+        require(msg.sender == migrator, "migrator");
+        burnReserve[token] += msg.value;
+    }
+
+    function _addToBurnVault(address token, uint256 amount) internal {
+        if (burnReserve[token] == 0) burnSince[token] = uint64(block.timestamp);
+        burnReserve[token] += amount;
+    }
+
+    /// @dev Returns false when nothing can be bought right now (curve complete, waiting for graduation).
+    function _fireBurn(address token, uint256 amount) internal returns (bool) {
+        Curve storage c = curves[token];
+        if (amount == 0 || (c.complete && !c.migrated)) return false;
+        burnReserve[token] -= amount;
+        if (!c.complete) {
+            _buybackBurn(token, amount); // unspent part goes back to the vault
+        } else {
+            (uint256 spent, uint256 burned) = IMigratorBuyback(migrator).buyback{value: amount}(token);
+            emit BuybackBurn(token, spent, burned);
+        }
+        burnSince[token] = burnReserve[token] == 0 ? 0 : uint64(block.timestamp);
+        return true;
+    }
+
+    // ---------------------------------------------------------------- fee admin
+    /// @notice Propose a new fee routing. Takes effect after CONFIG_DELAY (shown publicly meanwhile).
+    ///         The holder share can only stay the same or go up.
+    function proposeFeeConfig(
+        address token,
+        address[] calldata recipients,
+        uint16[] calldata recipientBps,
+        uint16 burnBps,
+        uint16 holderBps
+    ) external onlyFeeAdmin(token) {
+        require(holderBps >= _feeConfig[token].holderBps, "holder share can only go up");
+        require(holderBps == 0 || isRewardToken[token], "no rewards on this token");
+        FeeConfig memory fc = _validateFeeConfig(recipients, recipientBps, burnBps, holderBps);
+        uint64 at = uint64(block.timestamp + configDelay());
+        _pending[token] = PendingConfig({fc: fc, effectiveAt: at});
+        emit FeeConfigProposed(token, fc.recipients, fc.bps, fc.burnBps, fc.holderBps, at);
+    }
+
+    function cancelFeeConfig(address token) external onlyFeeAdmin(token) {
+        require(_pending[token].effectiveAt != 0, "nothing pending");
+        delete _pending[token];
+        emit FeeConfigCancelled(token);
+    }
+
+    /// @notice Anyone can apply a proposed routing once its delay has passed (distribution also applies it).
+    function applyFeeConfig(address token) external {
+        require(_applyDueConfig(token), "not due");
+    }
+
+    function _applyDueConfig(address token) internal returns (bool) {
+        PendingConfig storage p = _pending[token];
+        if (p.effectiveAt == 0 || block.timestamp < p.effectiveAt) return false;
+        FeeConfig memory fc = p.fc;
+        _feeConfig[token] = fc;
+        delete _pending[token];
+        emit FeeConfigSet(token, fc.recipients, fc.bps, fc.burnBps, fc.holderBps);
+        return true;
+    }
+
+    /// @notice Start handing the fee admin role to another wallet (e.g. a community team). It must accept.
+    function transferFeeAdmin(address token, address to) external onlyFeeAdmin(token) {
+        require(to != address(0), "use renounce");
+        pendingFeeAdmin[token] = to;
+        emit FeeAdminTransferStarted(token, msg.sender, to);
+    }
+
+    function acceptFeeAdmin(address token) external {
+        require(msg.sender == pendingFeeAdmin[token] && msg.sender != address(0), "not pending");
+        emit FeeAdminChanged(token, feeAdmin[token], msg.sender);
+        feeAdmin[token] = msg.sender;
+        delete pendingFeeAdmin[token];
+        lastActive[token] = uint64(block.timestamp);
+    }
+
+    /// @notice Give up the role for good: the routing is frozen and held burns become automatic.
+    function renounceFeeAdmin(address token) external onlyFeeAdmin(token) {
+        emit FeeAdminChanged(token, msg.sender, address(0));
+        feeAdmin[token] = address(0);
+        delete pendingFeeAdmin[token];
+        if (_pending[token].effectiveAt != 0) {
+            delete _pending[token];
+            emit FeeConfigCancelled(token);
+        }
+        if (manualBurn[token]) {
+            manualBurn[token] = false;
+            emit BurnModeSet(token, false);
+        }
+    }
+
+    /// @notice Hold burns (fire them with burnNow) or burn automatically at every distribution.
+    function setBurnMode(address token, bool manual) external onlyFeeAdmin(token) {
+        manualBurn[token] = manual;
+        emit BurnModeSet(token, manual);
+    }
+
+    /// @notice Proof of life for the inactivity rule. Any fee-admin action counts too.
+    function ping(address token) external onlyFeeAdmin(token) {}
+
+    /// @notice True when the fee admin has done nothing for INACTIVITY_PERIOD (renounced tokens never are).
+    function isInactive(address token) public view returns (bool) {
+        return _isInactive(token);
+    }
+
+    // Time windows (virtual so a test build can shorten them).
+    function configDelay() public view virtual returns (uint256) { return 24 hours; }
+    function inactivityPeriod() public view virtual returns (uint256) { return 30 days; }
+    function burnMaxHold() public view virtual returns (uint256) { return 7 days; }
+
+    function _isInactive(address token) internal view returns (bool) {
+        return feeAdmin[token] != address(0) && block.timestamp > uint256(lastActive[token]) + inactivityPeriod();
     }
 
     /// @notice Add TRX to a token's creator pot (used by the migrator for post-graduation DEX fees).
@@ -350,6 +541,15 @@ contract PandexLaunchpad {
     {
         FeeConfig memory fc = _feeConfig[token];
         return (fc.recipients, fc.bps, fc.burnBps, fc.holderBps);
+    }
+
+    function pendingFeeConfig(address token)
+        external
+        view
+        returns (address[3] memory recipients, uint16[3] memory bps, uint16 burnBps, uint16 holderBps, uint64 effectiveAt)
+    {
+        PendingConfig memory p = _pending[token];
+        return (p.fc.recipients, p.fc.bps, p.fc.burnBps, p.fc.holderBps, p.effectiveAt);
     }
 
     function quoteBuy(address token, uint256 trxIn) external view returns (uint256 tokensOut, uint256 fee, uint256 refund) {
@@ -419,10 +619,13 @@ contract PandexLaunchpad {
             metadataHash: metadataHash
         });
         _feeConfig[token] = fc;
+        feeAdmin[token] = msg.sender;
+        lastActive[token] = uint64(block.timestamp);
         unchecked { tokenCount++; }
         protocolFees += createFee;
         emit TokenCreated(token, msg.sender, name_, symbol_, metadataHash);
-        emit FeeConfigSet(token, fc.recipients, fc.bps, fc.burnBps);
+        emit FeeAdminChanged(token, address(0), msg.sender);
+        emit FeeConfigSet(token, fc.recipients, fc.bps, fc.burnBps, fc.holderBps);
         if (fc.holderBps > 0) emit HolderRewardsSet(token, fc.holderBps, rewardToken, minHolderBalance);
     }
 
@@ -459,6 +662,10 @@ contract PandexLaunchpad {
     }
 
     function _buy(address token, uint256 trxIn, uint256 minTokensOut) internal returns (uint256 tokensOut, uint256 refund) {
+        return _buyTo(token, msg.sender, trxIn, minTokensOut);
+    }
+
+    function _buyTo(address token, address to, uint256 trxIn, uint256 minTokensOut) internal returns (uint256 tokensOut, uint256 refund) {
         Curve storage c = curves[token];
         require(c.creator != address(0), "unknown token");
         require(!c.complete, "curve complete");
@@ -475,8 +682,8 @@ contract PandexLaunchpad {
         c.sold += uint128(tokensOut);
         _accrueFee(token, fee);
 
-        require(PandexToken(token).transfer(msg.sender, tokensOut), "send tokens");
-        emit Trade(token, msg.sender, true, trxIn - refund, tokensOut, fee, c.vTrx, c.vToken);
+        require(PandexToken(token).transfer(to, tokensOut), "send tokens");
+        emit Trade(token, to, true, trxIn - refund, tokensOut, fee, c.vTrx, c.vToken);
 
         if (c.sold == CURVE_SUPPLY) {
             c.complete = true;

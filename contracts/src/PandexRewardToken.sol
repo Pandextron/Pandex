@@ -6,13 +6,20 @@ interface IERC20R {
     function balanceOf(address) external view returns (uint256);
 }
 
+interface IPayoutTerms {
+    /// @return minPayout smallest automatic payout; fee charged per automatic payout (both in reward units)
+    function payoutTerms(address rewardToken) external view returns (uint128 minPayout, uint128 fee);
+}
+
 /// @title PandexRewardToken
 /// @notice Fixed-supply TRC-20 like PandexToken, plus holder rewards: a share of creator fees is paid into this
 ///         contract (in TRX or an allowlisted reward token) and holders CLAIM their pro-rata share.
 ///         - Only holders with balance >= minHolderBalance earn. Others earn nothing and their part goes to
 ///           eligible holders.
 ///         - The bonding curve (launchpad), DEX pool, migrator, rewards vault and burn address never earn.
-///         - Pull-based ("claim"), so cost does not grow with the number of holders.
+///         - Holders can claim any time. Anyone can also run `payout` for a list of holders: each holder whose
+///           rewards reached the minimum payout gets them sent automatically, minus a small fee (at most 10%)
+///           that pays the caller for the network cost.
 /// @dev Accounting: classic magnified per-share tracker. Shares are updated on every transfer.
 contract PandexRewardToken {
     string public name;
@@ -45,6 +52,7 @@ contract PandexRewardToken {
     event Approval(address indexed owner, address indexed spender, uint256 value);
     event RewardsDistributed(uint256 amount, uint256 totalShares);
     event RewardClaimed(address indexed holder, uint256 amount);
+    event RewardPaidOut(address indexed holder, uint256 amount, uint256 fee);
     event ExclusionSet(address indexed account, bool excluded);
 
     modifier nonReentrant() {
@@ -131,12 +139,42 @@ contract PandexRewardToken {
         require(amount > 0, "nothing to claim");
         withdrawn[msg.sender] += amount;
         emit RewardClaimed(msg.sender, amount);
-        if (rewardToken == address(0)) {
-            (bool ok,) = payable(msg.sender).call{value: amount}("");
-            require(ok, "trx send");
-        } else {
-            require(IERC20R(rewardToken).transfer(msg.sender, amount), "reward send");
+        require(_send(msg.sender, amount, false), "reward send");
+    }
+
+    /// @notice Automatic payouts. Pays every listed holder whose rewards are at least the minimum payout
+    ///         (and at least 10x the fee); the per-payout fee goes to the caller. Others are skipped.
+    function payout(address[] calldata holders) external nonReentrant returns (uint256 count, uint256 fees) {
+        (uint128 minPayout, uint128 fee) = rewardsVault == address(0) ? (0, 0) : IPayoutTerms(rewardsVault).payoutTerms(rewardToken);
+        require(minPayout > 0, "payouts off");
+        uint256 floor = uint256(fee) * 10 > minPayout ? uint256(fee) * 10 : minPayout;
+        for (uint256 i = 0; i < holders.length; i++) {
+            address h = holders[i];
+            uint256 amt = claimable(h);
+            if (amt < floor) continue;
+            withdrawn[h] += amt;
+            if (!_send(h, amt - fee, true)) {
+                withdrawn[h] -= amt; // holder rejects payments: leave it claimable
+                continue;
+            }
+            emit RewardPaidOut(h, amt - fee, fee);
+            count++;
+            fees += fee;
         }
+        if (fees > 0) require(_send(msg.sender, fees, false), "fee send");
+    }
+
+    /// @dev TRX or reward token. Token transfers are verified by balance change, because some TRC-20s
+    ///      (notably USDT on TRON) do not return true from transfer().
+    function _send(address to, uint256 amount, bool capGas) internal returns (bool) {
+        if (amount == 0) return true;
+        if (rewardToken == address(0)) {
+            (bool ok,) = capGas ? payable(to).call{value: amount, gas: 30_000}("") : payable(to).call{value: amount}("");
+            return ok;
+        }
+        uint256 before = IERC20R(rewardToken).balanceOf(to);
+        (bool ok2,) = rewardToken.call(abi.encodeWithSelector(IERC20R.transfer.selector, to, amount));
+        return ok2 && IERC20R(rewardToken).balanceOf(to) >= before + amount;
     }
 
     // ------------------------------------------------------------ TRC-20

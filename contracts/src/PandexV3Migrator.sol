@@ -6,6 +6,7 @@ import {IV3Factory, IV3Pool, IWTRX, IERC20Min} from "./interfaces/IV3.sol";
 
 interface ILaunchpadCreatorPot {
     function addCreatorFees(address token) external payable;
+    function refundBurn(address token) external payable;
 }
 import {PandexMath} from "./lib/PandexMath.sol";
 
@@ -26,6 +27,11 @@ contract PandexV3Migrator is IPandexMigrator {
     uint160 internal constant SQRT_LOWER = 4_310_618_291; // sqrt(1.0001^-887200) * 2^96
     uint160 internal constant SQRT_UPPER = 1_456_195_216_270_955_103_182_949_462_556_801_019_286_893_565_306;
     uint256 internal constant Q96 = 2 ** 96;
+    /// @dev Each buyback may move the price at most ~3%: sqrt(1.03) ~= 1.01489.
+    uint256 internal constant BUYBACK_SQRT_NUM = 10_149;
+    uint256 internal constant BUYBACK_SQRT_DEN = 10_000;
+    uint160 internal constant MIN_SQRT = 4295128740;
+    uint160 internal constant MAX_SQRT = 1461446703485210103287273052203988822378723970341;
     address public constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;
 
     address public immutable launchpad;
@@ -137,6 +143,39 @@ contract PandexV3Migrator is IPandexMigrator {
             ILaunchpadCreatorPot(launchpad).addCreatorFees{value: trxFees - toTreasury}(token);
         }
         emit FeesCollected(token, trxFees, tokenFees);
+    }
+
+    /// @notice Launchpad sends a graduated token's burn vault: buy the token in its locked pool and burn it.
+    ///         The price may move at most ~3% per call; unspent TRX goes back to the launchpad's burn vault.
+    function buyback(address token) external payable nonReentrant returns (uint256 spent, uint256 burned) {
+        require(msg.sender == launchpad, "only launchpad");
+        Position memory p = positions[token];
+        require(p.pool != address(0), "not graduated");
+        uint256 wBefore = wtrx.balanceOf(address(this));
+        uint256 tBefore = IERC20Min(token).balanceOf(address(this));
+        wtrx.deposit{value: msg.value}();
+
+        bool tokenIs0 = IV3Pool(p.pool).token0() == token;
+        bool zeroForOne = !tokenIs0; // paying WTRX
+        (uint160 sqrtP,,,,,,) = IV3Pool(p.pool).slot0();
+        uint256 lim = zeroForOne
+            ? (uint256(sqrtP) * BUYBACK_SQRT_DEN) / BUYBACK_SQRT_NUM
+            : (uint256(sqrtP) * BUYBACK_SQRT_NUM) / BUYBACK_SQRT_DEN;
+        if (lim <= MIN_SQRT) lim = MIN_SQRT + 1;
+        if (lim >= MAX_SQRT) lim = MAX_SQRT - 1;
+
+        _activePool = p.pool;
+        IV3Pool(p.pool).swap(address(this), zeroForOne, int256(msg.value), uint160(lim), abi.encode(token));
+        _activePool = address(0);
+
+        burned = IERC20Min(token).balanceOf(address(this)) - tBefore;
+        if (burned > 0) require(IERC20Min(token).transfer(BURN_ADDRESS, burned), "burn");
+        uint256 left = wtrx.balanceOf(address(this)) - wBefore;
+        spent = msg.value - left;
+        if (left > 0) {
+            wtrx.withdraw(left);
+            ILaunchpadCreatorPot(launchpad).refundBurn{value: left}(token);
+        }
     }
 
     function withdraw() external nonReentrant {
