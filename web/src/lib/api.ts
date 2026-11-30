@@ -80,6 +80,7 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 export const api = {
   config: (s?: AbortSignal) => get<AppConfig>('/config', s),
+  health: (s?: AbortSignal) => get<{ ok: boolean; indexedBlock: number | null; behindBlocks: number | null }>('/health', s),
   tokens: (q: { sort?: string; q?: string; creator?: string; status?: string; limit?: number }, s?: AbortSignal) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') p.set(k, String(v));

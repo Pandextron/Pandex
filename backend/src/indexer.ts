@@ -46,6 +46,9 @@ export class Indexer extends EventEmitter {
   /** Not-yet-final blocks between the indexed (solidified) cursor and the chain head. Re-read on every
    *  refresh and never written to the DB, so a replaced block simply disappears on the next refresh. */
   private pending = new Map<number, PendingBlock>();
+  private lastPending = 0;
+  /** Highest block seen at the chain head (for /health: how far behind the indexer is). */
+  headSeen = 0;
 
   constructor(private db: DB, private client: TronClient, private opts: IndexerOptions) {
     super();
@@ -65,10 +68,12 @@ export class Indexer extends EventEmitter {
     while (this.running) {
       try {
         const n = await this.tick();
-        if (n === 0) {
-          if (this.opts.solidifiedOnly) await this.refreshPending().catch((e) => this.emit('error', e));
-          await sleep(this.opts.pollMs);
+        // Fresh blocks are shown even while the indexer is still catching up (throttled to every ~3 s).
+        if (this.opts.solidifiedOnly && Date.now() - this.lastPending > 3000) {
+          this.lastPending = Date.now();
+          await this.refreshPending().catch((e) => this.emit('error', e));
         }
+        if (n === 0) await sleep(this.opts.pollMs);
       } catch (e) {
         this.emit('error', e);
         await sleep(Math.min(this.opts.pollMs * 4, 10_000));
@@ -80,15 +85,22 @@ export class Indexer extends EventEmitter {
     this.running = false;
   }
 
-  /** Index up to 50 blocks; returns how many were processed. */
+  /** Index up to 200 blocks; fetched 8 at a time in parallel, applied strictly in order. */
   async tick(): Promise<number> {
     const head = await this.client.headBlock(this.opts.solidifiedOnly);
+    this.headSeen = Math.max(this.headSeen, head);
     let processed = 0;
-    for (let b = this.cursor + 1; b <= head && processed < 50; b++) {
-      const infos = await this.client.blockTxInfos(b);
-      const events = this.applyBlock(b, infos);
-      processed++;
-      for (const e of events) this.emit('event', e);
+    let b = this.cursor + 1;
+    while (b <= head && processed < 200) {
+      const batch: number[] = [];
+      for (let i = 0; i < 8 && b + i <= head; i++) batch.push(b + i);
+      const infos = await Promise.all(batch.map((n) => withRetry(() => this.client.blockTxInfos(n))));
+      for (let i = 0; i < batch.length; i++) {
+        const events = this.applyBlock(batch[i], infos[i]);
+        for (const e of events) this.emit('event', e);
+      }
+      processed += batch.length;
+      b += batch.length;
     }
     return processed;
   }
@@ -98,14 +110,16 @@ export class Indexer extends EventEmitter {
     const solid = this.cursor;
     const head = await this.client.headBlock(false);
     if (head <= solid) { this.pending.clear(); return; }
-    const start = solid + 1;
-    const end = Math.min(head, solid + 60);
+    // The newest ~40 blocks (2 min): when caught up that covers everything above the final cursor; while
+    // catching up it still shows brand-new launches and trades.
+    const start = Math.max(solid + 1, head - 40);
+    const end = head;
     const ids = await this.client.blockIds(start, end + 1);
     for (const k of [...this.pending.keys()]) if (k < start || k > end || ids.get(k) !== this.pending.get(k)!.hash) this.pending.delete(k);
     for (let b = start; b <= end; b++) {
       const hash = ids.get(b);
       if (!hash || this.pending.has(b)) continue;
-      const infos = await this.client.blockTxInfos(b);
+      const infos = await withRetry(() => this.client.blockTxInfos(b));
       const pb: PendingBlock = { hash, trades: [], tokens: [] };
       for (const info of infos) {
         if (info.receipt?.result && info.receipt.result !== 'SUCCESS') continue;
@@ -291,6 +305,19 @@ export class Indexer extends EventEmitter {
     const toBal = BigInt((get.get(token, to) as { amount: string } | undefined)?.amount ?? '0') + value;
     put.run(token, from, (fromBal < 0n ? 0n : fromBal).toString());
     put.run(token, to, toBal.toString());
+  }
+}
+
+/** Retry transient node errors (rate limits, timeouts) with backoff. */
+async function withRetry<T>(fn: () => Promise<T>, tries = 5): Promise<T> {
+  let delay = 500;
+  for (let i = 0; ; i++) {
+    try { return await fn(); }
+    catch (e) {
+      if (i >= tries - 1) throw e;
+      await sleep(delay);
+      delay *= 2;
+    }
   }
 }
 

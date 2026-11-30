@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { TronWeb } from 'tronweb';
 import { useWallet } from '@tronweb3/tronwallet-adapter-react-hooks';
@@ -7,7 +7,7 @@ import { useQuery } from '../lib/hooks';
 import { useSession } from '../wallet/session';
 import { useLaunchpad, validateFeeRouting, type FeeRouting } from '../wallet/launchpad';
 import { Panel } from '../components/ui';
-import { short } from '../lib/format';
+import { short, tronscan } from '../lib/format';
 
 const CREATE_FEE_TRX = 20;
 const MAX_IMAGE = 1_000_000;
@@ -40,6 +40,15 @@ export function Create() {
   const rewardTokens = appConfig.data?.rewardTokens ?? [{ symbol: 'TRX', address: 'TRX', decimals: 6 }];
   const [step, setStep] = useState<Step>('idle');
   const [pledge, setPledge] = useState(false);
+  const [txid, setTxid] = useState<string | null>(null);
+  const [stepStarted, setStepStarted] = useState(Date.now());
+  const [, setNow] = useState(0);
+  useEffect(() => { setStepStarted(Date.now()); }, [step]);
+  useEffect(() => {
+    if (step === 'idle' || step === 'done') return;
+    const id = setInterval(() => setNow((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, [step]);
   const [error, setError] = useState<string | null>(null);
 
   // Creator share split: wallets + burn. Default (no wallets) = 100% to you, minus burn.
@@ -102,9 +111,11 @@ export function Create() {
       }
 
       setStep('sign');
-      const txid = await lp.createToken(name.trim(), symbol.trim(), metadataHash, CREATE_FEE_TRX, Number(initialBuy) || 0, routing);
+      setTxid(null);
+      const sentId = await lp.createToken(name.trim(), symbol.trim(), metadataHash, CREATE_FEE_TRX, Number(initialBuy) || 0, routing);
+      setTxid(sentId);
       setStep('confirm');
-      const info = await lp.waitTx(txid);
+      const info = await lp.waitTx(sentId);
       const topic = TronWeb.sha3('TokenCreated(address,address,string,string,bytes32)').slice(2);
       const ev = info.log?.find((l) => l.topics[0] === topic);
       setStep('done');
@@ -250,6 +261,25 @@ export function Create() {
           {!connected ? 'Connect wallet to launch' : formError && step === 'idle' ? formError : stepLabel[step]}
         </button>
       </div>
+      {step !== 'idle' && (
+        <div className="facet panel" style={{ marginTop: 12 }} role="status" aria-live="polite">
+          <h2 className="panel-title">Launching ${symbol || 'token'}</h2>
+          {(['signin', 'upload', 'sign', 'confirm', 'done'] as Step[]).map((k) => {
+            const order = ['signin', 'upload', 'sign', 'confirm', 'done'];
+            const cur = order.indexOf(step), me = order.indexOf(k);
+            const label = { signin: 'Sign in (free message in your wallet)', upload: 'Upload image & details', sign: 'Approve the launch in your wallet', confirm: 'Confirming on TRON (~3–10 s)', done: 'Done — opening your token' }[k as Exclude<Step, 'idle'>];
+            return (
+              <div key={k} className="row mono" style={{ fontSize: 13, opacity: me > cur ? 0.4 : 1, margin: '4px 0' }}>
+                <span style={{ width: 18 }} className={me < cur || step === 'done' ? 'ok' : 'up'}>{me < cur || step === 'done' ? '✓' : me === cur ? '●' : '○'}</span>
+                <span>{label}</span>
+                {me === cur && step !== 'done' && <span className="dim">{Math.floor((Date.now() - stepStarted) / 1000)}s</span>}
+              </div>
+            );
+          })}
+          {txid && <p style={{ fontSize: 12, marginBottom: 0 }}><a className="up" href={tronscan(`transaction/${txid}`)} target="_blank" rel="noreferrer noopener">View transaction on Tronscan ↗</a></p>}
+          {step === 'sign' && Date.now() - stepStarted > 20_000 && <p className="dim" style={{ fontSize: 12, marginBottom: 0 }}>Waiting for your wallet. Check the TronLink pop-up (it can open behind the browser window).</p>}
+        </div>
+      )}
       {error && <p className="err">{error}</p>}
     </div>
   );

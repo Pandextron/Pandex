@@ -76,7 +76,12 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
   };
 
   // ------------------------------------------------------------ health / config
-  app.get('/health', async () => ({ ok: true, indexedBlock: indexer?.cursor ?? null }));
+  app.get('/health', async () => ({
+    ok: true,
+    indexedBlock: indexer?.cursor ?? null,
+    headBlock: indexer?.headSeen || null,
+    behindBlocks: indexer && indexer.headSeen ? Math.max(0, indexer.headSeen - indexer.cursor) : null,
+  }));
 
   const rewardTokens = [{ symbol: 'TRX', address: 'TRX', decimals: 6 }].concat(
     config.REWARD_TOKENS.split(',').map((x) => x.trim()).filter(Boolean).map((x) => {

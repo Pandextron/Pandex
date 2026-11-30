@@ -22,6 +22,8 @@ export function Board() {
   const list = useQuery((s) => api.tokens({ sort, q, status, limit: 60 }, s), [sort, q, status], 15_000);
   const koth = useQuery((s) => api.tokens({ sort: 'mcap', status: 'curve', limit: 10 }, s), [], 15_000);
   useLiveFeed(() => list.reload());
+  const health = useQuery((s) => api.health(s), [], 5_000);
+  const behind = health.data?.behindBlocks ?? 0;
 
   const king: Token | undefined = useMemo(() => koth.data?.items.filter((t) => !t.complete).sort((a, b) => b.progress - a.progress)[0], [koth.data]);
 
@@ -61,6 +63,12 @@ export function Board() {
         </div>
       </section>
 
+      {behind > 100 && (
+        <div className="facet panel row" role="status" style={{ marginBottom: 14, borderColor: 'var(--red-deep)' }}>
+          <span className="up">●</span>
+          <span style={{ fontSize: 13 }}>Syncing with TRON… <b className="mono">{behind.toLocaleString('en-US')}</b> blocks to go (about {Math.max(1, Math.ceil(behind / 4500))} min). New launches and trades still show up right away.</span>
+        </div>
+      )}
       <div className="section-head" id="board">
         <div className="tabs">
           {SORTS.map((s) => (

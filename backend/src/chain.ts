@@ -65,7 +65,7 @@ export class TronClient {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (this.apiKey) headers['TRON-PRO-API-KEY'] = this.apiKey;
     const res = await fetch(this.node + p, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) throw new Error(`${p} HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`${p} HTTP ${res.status}${res.status === 429 ? ' (rate limited: set TRONGRID_API_KEY)' : ''}`);
     return (await res.json()) as T;
   }
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useWallet } from '@tronweb3/tronwallet-adapter-react-hooks';
 import type { Token } from '../lib/api';
 import { useLaunchpad, withSlippage } from '../wallet/launchpad';
-import { tokens as fmtTokens, trx as fmtTrx } from '../lib/format';
+import { tokens as fmtTokens, trx as fmtTrx, tronscan } from '../lib/format';
 import { Panel } from './ui';
 
 const SLIPPAGES = [0.02, 0.1, 0.2];
@@ -17,6 +17,7 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [bal, setBal] = useState<{ trx: bigint; tok: bigint } | null>(null);
+  const [lastTx, setLastTx] = useState<string | null>(null);
 
   const refreshBal = async () => {
     if (!address) return setBal(null);
@@ -68,7 +69,8 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
         const q = await lp.quoteSell(token.address, amt);
         txid = await lp.sell(token.address, amt, withSlippage(q.trxOut, slip));
       }
-      setMsg({ ok: true, text: 'Sent. Waiting for confirmation…' });
+      setMsg({ ok: true, text: 'Sent — confirming on TRON (~3–10 s)…' });
+      setLastTx(txid);
       await lp.waitTx(txid);
       setMsg({ ok: true, text: `${side === 'buy' ? 'Bought' : 'Sold'} ✓` });
       setAmount('');
@@ -135,6 +137,7 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
         {!connected ? 'Connect wallet' : busy ? 'Confirm in wallet…' : side === 'buy' ? `Buy $${token.symbol}` : `Sell $${token.symbol}`}
       </button>
       {msg && <p className={msg.ok ? 'ok' : 'err'} style={{ marginBottom: 0 }}>{msg.text}</p>}
+      {lastTx && <p style={{ fontSize: 11, margin: '4px 0 0' }}><a className="dim" href={tronscan(`transaction/${lastTx}`)} target="_blank" rel="noreferrer noopener">Last transaction on Tronscan ↗</a></p>}
       <p className="dim" style={{ fontSize: 11, marginBottom: 0 }}>1% fee per trade. Network energy is mostly covered by Pandex.</p>
     </Panel>
   );

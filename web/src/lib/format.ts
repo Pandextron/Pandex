@@ -51,4 +51,6 @@ export function pct(n: number, digits = 1): string {
   return (n * 100).toFixed(digits) + '%';
 }
 
-export const tronscan = (path: string) => `https://tronscan.org/#/${path}`;
+const NET = (import.meta.env.VITE_NETWORK as string | undefined) ?? 'Mainnet';
+export const tronscan = (path: string) =>
+  `https://${NET === 'Nile' ? 'nile.' : NET === 'Shasta' ? 'shasta.' : ''}tronscan.org/#/${path}`;

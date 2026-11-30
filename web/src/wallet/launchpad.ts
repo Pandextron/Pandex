@@ -147,19 +147,26 @@ export function useLaunchpad() {
   const trxBalance = useCallback(async (owner: string) => BigInt(await tw.trx.getBalance(owner)), [tw]);
 
   /** Poll until the transaction is in a block; returns true on SUCCESS. */
+  /**
+   * Wait until the transaction is in a block (first confirmation, ~3 s on TRON) — not full finality (~1 min).
+   * Reads the full node's view; falls back to the solidity node. Explains energy failures in plain words.
+   */
   const waitTx = useCallback(
-    async (txid: string, timeoutMs = 60_000) => {
+    async (txid: string, timeoutMs = 120_000) => {
       const t0 = Date.now();
       while (Date.now() - t0 < timeoutMs) {
-        const info = await tw.trx.getTransactionInfo(txid).catch(() => null);
+        const info =
+          (await tw.trx.getUnconfirmedTransactionInfo(txid).catch(() => null)) ??
+          (await tw.trx.getTransactionInfo(txid).catch(() => null));
         if (info && (info as { id?: string }).id) {
           const res = (info as { receipt?: { result?: string } }).receipt?.result;
+          if (res === 'OUT_OF_ENERGY') throw new Error('Not enough TRX to pay the network fee (energy). The transaction was cancelled and its energy cost was burned.');
           if (res && res !== 'SUCCESS') throw new Error('Transaction failed: ' + res);
           return info as { log?: { topics: string[] }[] };
         }
-        await new Promise((r) => setTimeout(r, 1500));
+        await new Promise((r) => setTimeout(r, 1000));
       }
-      throw new Error('Timed out waiting for confirmation');
+      throw new Error('Still not confirmed after 2 minutes. Check the transaction on Tronscan.');
     },
     [tw],
   );
@@ -187,7 +194,17 @@ export function useLaunchpad() {
     [address, signTransaction, tw],
   );
 
-  return { quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, tokenBalance, trxBalance, waitTx, claimable, claimRewards, tw };
+  /** TRX waiting in a token's creator pot (sun). */
+  const creatorPot = useCallback(
+    async (token: string) => {
+      const r = await tw.transactionBuilder.triggerConstantContract(config.launchpad, 'creatorPot(address)', {}, [{ type: 'address', value: token }], config.launchpad);
+      const hex = r.constant_result?.[0];
+      return hex ? BigInt('0x' + hex) : 0n;
+    },
+    [tw],
+  );
+
+  return { quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, tokenBalance, trxBalance, waitTx, claimable, claimRewards, creatorPot, tw };
 }
 
 const ZERO_ADDRESS = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb';

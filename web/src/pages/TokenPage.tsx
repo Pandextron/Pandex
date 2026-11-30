@@ -131,6 +131,9 @@ function FeeRoutingPanel({ token: t }: { token: Token }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const cfg = t.feeConfig;
+  const [pot, setPot] = useState<bigint | null>(null);
+  useEffect(() => { lp.creatorPot(t.address).then(setPot).catch(() => setPot(null)); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [t.address, t.trades, busy]);
   if (!cfg) return null;
   return (
     <Panel title="Creator fees">
@@ -149,10 +152,13 @@ function FeeRoutingPanel({ token: t }: { token: Token }) {
       <div className="row mono dim" style={{ justifyContent: 'space-between', fontSize: 12, marginTop: 8 }}>
         <span>Paid out</span><span>{t.creatorFeesPaidTrx.toLocaleString('en-US', { maximumFractionDigits: 2 })} TRX</span>
       </div>
+      <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 12 }}>
+        <span className="dim">Waiting to be distributed</span><span>{pot === null ? '—' : `${(Number(pot) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 4 })} TRX`}</span>
+      </div>
       {!t.migrated && (
-        <button className="btn btn-sm btn-block" style={{ marginTop: 10 }} disabled={!connected || busy} onClick={async () => {
+        <button className="btn btn-sm btn-block" style={{ marginTop: 10 }} disabled={!connected || busy || !pot} title={!pot ? 'Nothing accrued yet — fees build up as people trade' : undefined} onClick={async () => {
           setBusy(true); setMsg('');
-          try { const id = await lp.distributeCreatorFees(t.address); await lp.waitTx(id); setMsg('Distributed ✓'); }
+          try { const id = await lp.distributeCreatorFees(t.address); setMsg('Sent — confirming…'); await lp.waitTx(id); setMsg('Distributed ✓'); }
           catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
           finally { setBusy(false); }
         }}>Distribute accrued fees</button>
