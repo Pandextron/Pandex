@@ -19,6 +19,11 @@ export function useLaunchpad() {
     async (contract: string, fn: string, params: { type: string; value: unknown }[], callValueSun = 0) => {
       if (!address) throw new Error('Connect a wallet first');
       if (!contract) throw new Error('Contract address not configured');
+      // Clear message instead of TRON's CONTRACT_VALIDATE_ERROR when the wallet can't cover amount + fees.
+      const bal = Number(await tw.trx.getBalance(address).catch(() => Number.MAX_SAFE_INTEGER));
+      if (callValueSun > 0 && bal < callValueSun + 2 * SUN) {
+        throw new Error(`Not enough TRX: you have ${(bal / SUN).toFixed(2)} TRX, but this needs ${(callValueSun / SUN).toFixed(2)} TRX plus network fees (about 5–10 TRX).`);
+      }
       // Dry-run first so a doomed transaction never costs the user anything.
       const sim = await tw.transactionBuilder.triggerConstantContract(contract, fn, { callValue: callValueSun }, params, address).catch(() => null);
       const simRet = (sim?.transaction as unknown as { ret?: { ret?: string }[] } | undefined)?.ret;
@@ -34,7 +39,7 @@ export function useLaunchpad() {
       if (!result?.result) throw new Error('Could not build transaction');
       const signed = await signTransaction(transaction);
       const sent = await tw.trx.sendRawTransaction(signed);
-      if (!sent.result) throw new Error('Broadcast failed: ' + (sent.code ?? 'unknown'));
+      if (!sent.result) throw new Error(explainBroadcast(sent.code, sent.message));
       return sent.txid as string;
     },
     [address, signTransaction, tw],
@@ -206,7 +211,7 @@ export function useLaunchpad() {
       if (!result?.result) throw new Error('Could not build transaction');
       const signed = await signTransaction(transaction);
       const sent = await tw.trx.sendRawTransaction(signed);
-      if (!sent.result) throw new Error('Broadcast failed');
+      if (!sent.result) throw new Error(explainBroadcast(sent.code, sent.message));
       return sent.txid as string;
     },
     [address, signTransaction, tw],
@@ -409,6 +414,18 @@ export function validateFeeRouting(f: FeeRouting) {
 /** Apply slippage tolerance (e.g. 0.02 = 2%) to a quoted output. */
 export function withSlippage(amount: bigint, tolerance: number): bigint {
   return (amount * BigInt(Math.floor((1 - tolerance) * 10_000))) / 10_000n;
+}
+
+/** Turn a broadcast rejection into plain words. */
+export function explainBroadcast(code?: string, message?: string): string {
+  let detail = '';
+  try { detail = message ? decodeURIComponent((message.match(/../g) ?? []).map((b) => '%' + b).join('')) : ''; } catch { detail = ''; }
+  if (/balance is not sufficient|not enough|insufficient/i.test(detail) || code === 'CONTRACT_VALIDATE_ERROR') {
+    return 'Not enough TRX in your wallet for this amount plus network fees (about 5–10 TRX). Top up and try again.';
+  }
+  if (code === 'TRANSACTION_EXPIRATION_ERROR') return 'The transaction expired before it was sent. Please try again.';
+  if (code === 'DUP_TRANSACTION_ERROR') return 'This transaction was already sent.';
+  return 'The network rejected the transaction' + (detail ? `: ${detail}` : code ? ` (${code})` : '') + '.';
 }
 
 /** Turn a contract revert into a message people understand. */
