@@ -264,3 +264,5 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .big-stat small { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; }
 .big-stat b { font-size: 24px; }
 .danger { margin-top: 22px; padding-top: 6px; border-top: 1px solid var(--red-deep); }
+
+.lock-tag { color: var(--muted); }

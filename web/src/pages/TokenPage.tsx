@@ -45,6 +45,12 @@ export function TokenPage() {
                 <h1>{t.name}</h1>
                 <span className="mono" style={{ color: 'var(--red-hot)', fontSize: 16 }}>${t.symbol}</span>
                 {t.migrated && <span className="chip chip-red">GRADUATED · LP LOCKED</span>}
+                {t.admin && !t.admin.feeAdmin && <span className="chip" title="The creator renounced: where fees go can never change">🔒 FEES LOCKED</span>}
+                {t.admin?.pendingFeeConfig && (
+                  <span className="chip chip-red" title="The fee manager scheduled a new fee split; see Creator fees">
+                    ⚠ FEE SPLIT CHANGES {t.admin.pendingFeeConfig.effectiveAt > Date.now() ? `IN ${Math.max(1, Math.ceil((t.admin.pendingFeeConfig.effectiveAt - Date.now()) / 3_600_000))}H` : 'SOON'}
+                  </span>
+                )}
               </div>
               <div className="row" style={{ flexWrap: 'wrap', marginTop: 8 }}>
                 <Copy text={t.address} label={short(t.address, 6)} />

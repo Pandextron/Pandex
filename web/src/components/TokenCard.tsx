@@ -27,7 +27,7 @@ export function TokenCard({ t }: { t: Token }) {
       </div>
       <Progress value={t.migrated ? 1 : t.progress} done={t.migrated} />
       <div className="card-meta">
-        <span>by {short(t.creator)}</span>
+        <span>by {short(t.creator)}{t.admin && !t.admin.feeAdmin ? <span className="lock-tag" title="Fee split renounced: it can never change"> · 🔒 fees locked</span> : null}</span>
         <span>{t.trades} trades · {ago(t.createdAt)}</span>
       </div>
     </Link>
