@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { t, getLang } from '../lib/i18n';
 
 const UPDATED = 'November 29, 2026';
 
@@ -22,6 +23,9 @@ export function Terms() {
       <h1 style={{ font: '700 30px var(--font-display)', letterSpacing: '0.04em', textTransform: 'uppercase', margin: '28px 0 4px' }}>
         Terms of <span className="up">Use</span>
       </h1>
+      {getLang() === 'zh' && (
+        <p className="notice" style={{ fontSize: 14 }}>{t('These Terms are provided in English. The English version is the binding version.')}</p>
+      )}
       <p className="dim mono" style={{ marginTop: 0 }}>Last updated {UPDATED}</p>
 
       <S n={1} title="What Pandex is">

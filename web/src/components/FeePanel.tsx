@@ -6,6 +6,7 @@ import { useLaunchpad, type AdminState } from '../wallet/launchpad';
 import { short } from '../lib/format';
 import { Panel } from './ui';
 import { FeeSplit, splitParts } from './FeeSplit';
+import { t } from '../lib/i18n';
 
 export const trxStr = (sun: bigint | number) => (Number(sun) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 4 });
 
@@ -40,7 +41,7 @@ export function useAction(onDone: () => void) {
     setBusy(true); setMsg(null);
     try {
       const id = await fn();
-      setMsg({ ok: true, text: `${label}: sent, confirming…` });
+      setMsg({ ok: true, text: t('{label}: sent, confirming…', { label }) });
       await lp.waitTx(id);
       setMsg({ ok: true, text: `${label} ✓` });
       onDone();
@@ -54,58 +55,58 @@ export function useAction(onDone: () => void) {
 }
 
 /** Token page side panel: where creator fees go and what is waiting. Admin tools live on /t/:address/manage. */
-export function FeePanel({ token: t, onChanged }: { token: Token; onChanged: () => void }) {
+export function FeePanel({ token: tk, onChanged }: { token: Token; onChanged: () => void }) {
   const { address, connected } = useWallet();
   const lp = useLaunchpad();
-  const { pot, st, reload } = useFeeState(t.address, [t.trades]);
+  const { pot, st, reload } = useFeeState(tk.address, [tk.trades]);
   const { busy, msg, run } = useAction(() => { reload(); onChanged(); });
 
-  const cfg = t.feeConfig;
+  const cfg = tk.feeConfig;
   if (!cfg) return null;
   const isAdmin = !!address && st?.feeAdmin === address;
   const isPendingAdmin = !!address && st?.pendingAdmin === address;
   const renounced = st !== null && st.feeAdmin === null;
   const burnHeld = !!st && st.manualBurn && !st.inactive && st.burnSince > 0 && Date.now() < st.burnSince + st.burnMaxHoldMs;
   const pendingDue = !!st?.pending && Date.now() >= st.pending.effectiveAt;
-  const parts = splitParts(cfg.recipients, t.rewards?.holderBps ?? 0, cfg.burnBps, { me: address, creator: t.creator, rewardSymbol: t.rewards?.rewardToken?.symbol, inactive: st?.inactive });
+  const parts = splitParts(cfg.recipients, tk.rewards?.holderBps ?? 0, cfg.burnBps, { me: address, creator: tk.creator, rewardSymbol: tk.rewards?.rewardToken?.symbol, inactive: st?.inactive });
 
   return (
-    <Panel title="Creator fees" right={<span className="chip">0.5% of every trade</span>}>
+    <Panel title={t('Creator fees')} right={<span className="chip">{t('0.5% of every trade')}</span>}>
       <FeeSplit parts={parts} />
 
       {st && (
         <div className="fee-status">
-          {renounced ? '🔒 Renounced: this split can never change.'
-            : st.inactive ? '⚠ Admin inactive for 30+ days: wallet shares go to holders and burn until they return.'
-            : <>Managed by <Link to={`/u/${st.feeAdmin}`} className="mono">{short(st.feeAdmin!)}</Link>{isAdmin ? ' (you)' : ''}</>}
+          {renounced ? t('🔒 Renounced: this split can never change.')
+            : st.inactive ? t('⚠ Admin inactive for 30+ days: wallet shares go to holders and burn until they return.')
+            : <>{t('Managed by')} <Link to={`/u/${st.feeAdmin}`} className="mono">{short(st.feeAdmin!)}</Link>{isAdmin ? t(' (you)') : ''}</>}
         </div>
       )}
 
       {st?.pending && (
         <div className="notice">
-          <b>New split {pendingDue ? 'ready' : `in ${until(st.pending.effectiveAt)}`}:</b>{' '}
+          <b>{pendingDue ? t('New split ready:') : t('New split in {d}:', { d: until(st.pending.effectiveAt) })}</b>{' '}
           {splitParts(st.pending.recipients, st.pending.holderBps, st.pending.burnBps).map((p) => `${p.label} ${p.pct}%`).join(' · ')}
-          {pendingDue && <button className="btn btn-sm" style={{ marginLeft: 8 }} disabled={!connected || busy} onClick={() => run('Applied', () => lp.adminCall('applyFeeConfig(address)', t.address))}>Apply</button>}
+          {pendingDue && <button className="btn btn-sm" style={{ marginLeft: 8 }} disabled={!connected || busy} onClick={() => run(t('Applied'), () => lp.adminCall('applyFeeConfig(address)', tk.address))}>{t('Apply')}</button>}
         </div>
       )}
 
       <dl className="kv">
-        <dt>Waiting to be paid out</dt><dd>{pot === null ? '—' : `${trxStr(pot)} TRX`}</dd>
-        <dt>Paid to wallets so far</dt><dd>{t.creatorFeesPaidTrx.toLocaleString('en-US', { maximumFractionDigits: 2 })} TRX</dd>
-        {st && st.burnVault > 0n && <><dt>Saved for burning{burnHeld ? ` (fires in ≤ ${until(st.burnSince + st.burnMaxHoldMs)})` : ''}</dt><dd>{trxStr(st.burnVault)} TRX</dd></>}
+        <dt>{t('Waiting to be paid out')}</dt><dd>{pot === null ? '—' : `${trxStr(pot)} TRX`}</dd>
+        <dt>{t('Paid to wallets so far')}</dt><dd>{tk.creatorFeesPaidTrx.toLocaleString('en-US', { maximumFractionDigits: 2 })} TRX</dd>
+        {st && st.burnVault > 0n && <><dt>{t('Saved for burning')}{burnHeld ? t(' (fires in ≤ {d})', { d: until(st.burnSince + st.burnMaxHoldMs) }) : ''}</dt><dd>{trxStr(st.burnVault)} TRX</dd></>}
       </dl>
 
-      <button className="btn btn-block" disabled={!connected || busy || !pot} title={!pot ? 'Nothing waiting yet: fees build up as people trade' : 'Anyone can press this. Pandex also does it automatically.'}
-        onClick={() => run('Paid out', () => lp.distributeCreatorFees(t.address))}>Pay out fees now</button>
-      {st && st.burnVault > 0n && !burnHeld && !(t.complete && !t.migrated) && (
-        <button className="btn btn-block" style={{ marginTop: 8 }} disabled={!connected || busy} onClick={() => run('Burned', () => lp.adminCall('burnPending(address)', t.address))}>🔥 Burn saved TRX now</button>
+      <button className="btn btn-block" disabled={!connected || busy || !pot} title={!pot ? t('Nothing waiting yet: fees build up as people trade') : t('Anyone can press this. Pandex also does it automatically.')}
+        onClick={() => run(t('Paid out'), () => lp.distributeCreatorFees(tk.address))}>{t('Pay out fees now')}</button>
+      {st && st.burnVault > 0n && !burnHeld && !(tk.complete && !tk.migrated) && (
+        <button className="btn btn-block" style={{ marginTop: 8 }} disabled={!connected || busy} onClick={() => run(t('Burned'), () => lp.adminCall('burnPending(address)', tk.address))}>🔥 {t('Burn saved TRX now')}</button>
       )}
       {isPendingAdmin && (
-        <button className="btn btn-red btn-block" style={{ marginTop: 8 }} disabled={busy} onClick={() => run('You now manage this token', () => lp.adminCall('acceptFeeAdmin(address)', t.address))}>
-          Accept: become this token's fee manager
+        <button className="btn btn-red btn-block" style={{ marginTop: 8 }} disabled={busy} onClick={() => run(t('You now manage this token'), () => lp.adminCall('acceptFeeAdmin(address)', tk.address))}>
+          {t("Accept: become this token's fee manager")}
         </button>
       )}
-      {isAdmin && <Link className="btn btn-red btn-block" style={{ marginTop: 8 }} to={`/t/${t.address}/manage`}>Manage fees &amp; burns →</Link>}
+      {isAdmin && <Link className="btn btn-red btn-block" style={{ marginTop: 8 }} to={`/t/${tk.address}/manage`}>{t('Manage fees & burns →')}</Link>}
       {msg && <p className={msg.ok ? 'ok' : 'err'}>{msg.text}</p>}
     </Panel>
   );

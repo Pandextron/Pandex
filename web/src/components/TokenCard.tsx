@@ -2,33 +2,34 @@ import { Link } from 'react-router-dom';
 import type { Token } from '../lib/api';
 import { ago, short, usd, pct } from '../lib/format';
 import { Progress, TokenImage } from './ui';
+import { t } from '../lib/i18n';
 
-export function TokenCard({ t }: { t: Token }) {
+export function TokenCard({ t: tk }: { t: Token }) {
   return (
-    <Link to={`/t/${t.address}`} className="facet card">
+    <Link to={`/t/${tk.address}`} className="facet card">
       <div className="card-top">
-        <TokenImage src={t.image} alt={t.name} />
+        <TokenImage src={tk.image} alt={tk.name} />
         <div style={{ minWidth: 0 }}>
-          <h3 title={t.name}>{t.name}</h3>
-          <div className="ticker">${t.symbol}</div>
-          <div className="desc">{t.metadata?.description || <span className="dim">No description</span>}</div>
+          <h3 title={tk.name}>{tk.name}</h3>
+          <div className="ticker">${tk.symbol}</div>
+          <div className="desc">{tk.metadata?.description || <span className="dim">{t('No description')}</span>}</div>
         </div>
       </div>
       <div className="card-stats">
         <div>
-          <div className="dim" style={{ fontSize: 10, fontFamily: 'var(--font-display)', letterSpacing: '0.14em' }}>MARKET CAP</div>
-          <div className="mcap">{usd(t.mcapUsd)}</div>
+          <div className="dim" style={{ fontSize: 10, fontFamily: 'var(--font-display)', letterSpacing: '0.14em' }}>{t('MARKET CAP')}</div>
+          <div className="mcap">{usd(tk.mcapUsd)}</div>
         </div>
-        {t.migrated ? (
-          <span className="chip chip-red">GRADUATED</span>
+        {tk.migrated ? (
+          <span className="chip chip-red">{t('GRADUATED')}</span>
         ) : (
-          <span className="mono" style={{ fontSize: 12, color: t.progress > 0.8 ? 'var(--red-hot)' : 'var(--muted)' }}>{pct(t.progress)}</span>
+          <span className="mono" style={{ fontSize: 12, color: tk.progress > 0.8 ? 'var(--red-hot)' : 'var(--muted)' }}>{pct(tk.progress)}</span>
         )}
       </div>
-      <Progress value={t.migrated ? 1 : t.progress} done={t.migrated} />
+      <Progress value={tk.migrated ? 1 : tk.progress} done={tk.migrated} />
       <div className="card-meta">
-        <span>by {short(t.creator)}{t.admin && !t.admin.feeAdmin ? <span className="lock-tag" title="Fee split renounced: it can never change"> · 🔒 fees locked</span> : null}</span>
-        <span>{t.trades} trades · {ago(t.createdAt)}</span>
+        <span>{t('by')} {short(tk.creator)}{tk.admin && !tk.admin.feeAdmin ? <span className="lock-tag" title={t('Fee split renounced: it can never change')}> · 🔒 {t('fees locked')}</span> : null}</span>
+        <span>{t('{n} trades', { n: tk.trades })} · {ago(tk.createdAt)}</span>
       </div>
     </Link>
   );

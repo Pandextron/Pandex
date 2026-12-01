@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
+import { t } from '../lib/i18n';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -63,7 +64,7 @@ export function Copy({ text, label }: { text: string; label?: ReactNode }) {
           setTimeout(() => setOk(false), 1200);
         });
       }}
-      title="Copy"
+      title={t('Copy')}
     >
       {label ?? text} <span className={ok ? 'ok' : 'dim'}>{ok ? '✓' : '⧉'}</span>
     </button>

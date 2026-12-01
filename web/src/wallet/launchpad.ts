@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { TronWeb } from 'tronweb';
 import { useWallet } from '@tronweb3/tronwallet-adapter-react-hooks';
 import { config } from '../config';
+import { t } from '../lib/i18n';
 
 const SUN = 1_000_000;
 const FEE_LIMIT = 300 * SUN; // max TRX the user can burn for energy on one call
@@ -17,12 +18,12 @@ export function useLaunchpad() {
 
   const callOn = useCallback(
     async (contract: string, fn: string, params: { type: string; value: unknown }[], callValueSun = 0) => {
-      if (!address) throw new Error('Connect a wallet first');
+      if (!address) throw new Error(t('Connect a wallet first'));
       if (!contract) throw new Error('Contract address not configured');
       // Clear message instead of TRON's CONTRACT_VALIDATE_ERROR when the wallet can't cover amount + fees.
       const bal = Number(await tw.trx.getBalance(address).catch(() => Number.MAX_SAFE_INTEGER));
       if (callValueSun > 0 && bal < callValueSun + 2 * SUN) {
-        throw new Error(`Not enough TRX: you have ${(bal / SUN).toFixed(2)} TRX, but this needs ${(callValueSun / SUN).toFixed(2)} TRX plus network fees (about 5–10 TRX).`);
+        throw new Error(t('Not enough TRX: you have {b} TRX, but this needs {n} TRX plus network fees (about 5–10 TRX).', { b: (bal / SUN).toFixed(2), n: (callValueSun / SUN).toFixed(2) }));
       }
       // Dry-run first so a doomed transaction never costs the user anything.
       const sim = await tw.transactionBuilder.triggerConstantContract(contract, fn, { callValue: callValueSun }, params, address).catch(() => null);
@@ -36,7 +37,7 @@ export function useLaunchpad() {
         params,
         address,
       );
-      if (!result?.result) throw new Error('Could not build transaction');
+      if (!result?.result) throw new Error(t('Could not build transaction'));
       const signed = await signTransaction(transaction);
       const sent = await tw.trx.sendRawTransaction(signed);
       if (!sent.result) throw new Error(explainBroadcast(sent.code, sent.message));
@@ -183,13 +184,13 @@ export function useLaunchpad() {
           (await tw.trx.getTransactionInfo(txid).catch(() => null));
         if (info && (info as { id?: string }).id) {
           const res = (info as { receipt?: { result?: string } }).receipt?.result;
-          if (res === 'OUT_OF_ENERGY') throw new Error('Not enough TRX to pay the network fee (energy). The transaction was cancelled and its energy cost was burned.');
-          if (res && res !== 'SUCCESS') throw new Error('Transaction failed: ' + res);
+          if (res === 'OUT_OF_ENERGY') throw new Error(t('Not enough TRX to pay the network fee (energy). The transaction was cancelled and its energy cost was burned.'));
+          if (res && res !== 'SUCCESS') throw new Error(t('Transaction failed: {r}', { r: res }));
           return info as { log?: { topics: string[] }[] };
         }
         await new Promise((r) => setTimeout(r, 1000));
       }
-      throw new Error('Still not confirmed after 2 minutes. Check the transaction on Tronscan.');
+      throw new Error(t('Still not confirmed after 2 minutes. Check the transaction on Tronscan.'));
     },
     [tw],
   );
@@ -206,9 +207,9 @@ export function useLaunchpad() {
 
   const claimRewards = useCallback(
     async (token: string) => {
-      if (!address) throw new Error('Connect a wallet first');
+      if (!address) throw new Error(t('Connect a wallet first'));
       const { transaction, result } = await tw.transactionBuilder.triggerSmartContract(token, 'claim()', { feeLimit: FEE_LIMIT }, [], address);
-      if (!result?.result) throw new Error('Could not build transaction');
+      if (!result?.result) throw new Error(t('Could not build transaction'));
       const signed = await signTransaction(transaction);
       const sent = await tw.trx.sendRawTransaction(signed);
       if (!sent.result) throw new Error(explainBroadcast(sent.code, sent.message));
@@ -321,14 +322,14 @@ export function useLaunchpad() {
   /** Approve (once) and buy with an allowlisted token such as USDT. Returns the buy txid. */
   const buyWithToken = useCallback(
     async (zap: string, inToken: string, amountRaw: bigint, token: string, minTrx: bigint, minTokensOut: bigint, onStep?: (s: string) => void) => {
-      if (!address) throw new Error('Connect a wallet first');
+      if (!address) throw new Error(t('Connect a wallet first'));
       const allowance = BigInt('0x' + ((await read(inToken, 'allowance(address,address)', [{ type: 'address', value: address }, { type: 'address', value: zap }], address)) || '0'));
       if (allowance < amountRaw) {
-        onStep?.('Approve the token in your wallet (one time)…');
+        onStep?.(t('Approve the token in your wallet (one time)…'));
         const id = await callOn(inToken, 'approve(address,uint256)', [{ type: 'address', value: zap }, { type: 'uint256', value: (2n ** 256n - 1n).toString() }]);
         await waitTx(id);
       }
-      onStep?.('Confirm the buy in your wallet…');
+      onStep?.(t('Confirm the buy in your wallet…'));
       return callOn(zap, 'buyWithToken(address,uint256,address,uint256,uint256,uint256)', [
         { type: 'address', value: inToken },
         { type: 'uint256', value: amountRaw.toString() },
@@ -346,7 +347,7 @@ export function useLaunchpad() {
     async (zap: string, inToken: string, amountRaw: bigint) => {
       const [fHex, wHex, feeHex] = await Promise.all([read(zap, 'factory()'), read(zap, 'wtrx()'), read(zap, 'routeFee(address)', [{ type: 'address', value: inToken }])]);
       const fee = Number(BigInt('0x' + (feeHex || '0')));
-      if (!fee) throw new Error('Paying with this token is not enabled');
+      if (!fee) throw new Error(t('Paying with this token is not enabled'));
       const wtrx = asAddr(wHex);
       const pool = asAddr(await read(asAddr(fHex), 'getPool(address,address,uint24)', [{ type: 'address', value: inToken }, { type: 'address', value: wtrx }, { type: 'uint24', value: fee }]));
       const s0 = await read(pool, 'slot0()');
@@ -393,22 +394,22 @@ export interface FeeRouting {
 
 /** Mirrors the contract's checks so users see errors before signing. */
 export function validateFeeRouting(f: FeeRouting) {
-  if (f.recipients.length > 3) throw new Error('Up to 3 fee recipients');
+  if (f.recipients.length > 3) throw new Error(t('Up to 3 fee recipients'));
   const seen = new Set<string>();
   const holderBps = f.holderBps ?? 0;
-  if (holderBps < 0 || holderBps > 10_000) throw new Error('Holder rewards must be 0-100%');
-  if (holderBps > 0 && (f.minHolderTokens ?? 0) > 10_000_000) throw new Error('Minimum holding can be at most 10,000,000 tokens (1%)');
+  if (holderBps < 0 || holderBps > 10_000) throw new Error(t('Holder rewards must be 0-100%'));
+  if (holderBps > 0 && (f.minHolderTokens ?? 0) > 10_000_000) throw new Error(t('Minimum holding can be at most 10,000,000 tokens (1%)'));
   let sum = f.burnBps + holderBps;
   for (const r of f.recipients) {
-    if (!TronWeb.isAddress(r.address)) throw new Error(`Invalid address: ${r.address}`);
-    if (r.address === config.launchpad) throw new Error('Recipient cannot be the launchpad');
-    if (seen.has(r.address)) throw new Error('Duplicate recipient');
-    if (!(r.bps > 0)) throw new Error('Each recipient needs a share above 0%');
+    if (!TronWeb.isAddress(r.address)) throw new Error(t('Invalid address: {a}', { a: r.address }));
+    if (r.address === config.launchpad) throw new Error(t('Recipient cannot be the launchpad'));
+    if (seen.has(r.address)) throw new Error(t('Duplicate recipient'));
+    if (!(r.bps > 0)) throw new Error(t('Each recipient needs a share above 0%'));
     seen.add(r.address);
     sum += r.bps;
   }
-  if (f.recipients.length > 0 && sum !== 10_000) throw new Error('Fee shares must add up to 100%');
-  if (f.recipients.length === 0 && (f.burnBps < 0 || f.burnBps + holderBps > 10_000)) throw new Error('Burn + holder shares must be 0-100%');
+  if (f.recipients.length > 0 && sum !== 10_000) throw new Error(t('Fee shares must add up to 100%'));
+  if (f.recipients.length === 0 && (f.burnBps < 0 || f.burnBps + holderBps > 10_000)) throw new Error(t('Burn + holder shares must be 0-100%'));
 }
 
 /** Apply slippage tolerance (e.g. 0.02 = 2%) to a quoted output. */
@@ -421,11 +422,11 @@ export function explainBroadcast(code?: string, message?: string): string {
   let detail = '';
   try { detail = message ? decodeURIComponent((message.match(/../g) ?? []).map((b) => '%' + b).join('')) : ''; } catch { detail = ''; }
   if (/balance is not sufficient|not enough|insufficient/i.test(detail) || code === 'CONTRACT_VALIDATE_ERROR') {
-    return 'Not enough TRX in your wallet for this amount plus network fees (about 5–10 TRX). Top up and try again.';
+    return t('Not enough TRX in your wallet for this amount plus network fees (about 5–10 TRX). Top up and try again.');
   }
-  if (code === 'TRANSACTION_EXPIRATION_ERROR') return 'The transaction expired before it was sent. Please try again.';
-  if (code === 'DUP_TRANSACTION_ERROR') return 'This transaction was already sent.';
-  return 'The network rejected the transaction' + (detail ? `: ${detail}` : code ? ` (${code})` : '') + '.';
+  if (code === 'TRANSACTION_EXPIRATION_ERROR') return t('The transaction expired before it was sent. Please try again.');
+  if (code === 'DUP_TRANSACTION_ERROR') return t('This transaction was already sent.');
+  return t('The network rejected the transaction') + (detail ? `: ${detail}` : code ? ` (${code})` : '') + '.';
 }
 
 /** Turn a contract revert into a message people understand. */
@@ -447,16 +448,17 @@ export function explainRevert(hex?: string): string {
     'create fee': 'Not enough TRX for the launch fee.',
     'paused': 'New launches are temporarily paused.',
     'nothing to claim': 'Nothing to claim yet.',
-    'fee admin': 'Only the token\'s fee admin can do this.',
+    'fee admin': 'Only the token\'s fee manager can do this.',
     'holder share can only go up': 'The holder rewards share can only stay the same or go up.',
     'community share can only go up': 'Burn + holder rewards together can only stay the same or go up.',
     'no rewards on this token': 'This token was launched without holder rewards, so it can\'t add them.',
     'not due': 'The 24-hour waiting period is not over yet.',
-    'held by fee admin': 'The fee admin is holding these burns (at most 7 days).',
+    'held by fee admin': 'The fee manager is saving these burns (at most 7 days).',
     'vault empty': 'Nothing in the burn vault.',
     'graduating': 'The curve is complete. Burns resume on SunSwap after graduation.',
-    'not pending': 'This wallet was not offered the fee admin role.',
+    'not pending': 'This wallet was not offered the fee manager role.',
     'nothing pending': 'No routing change is scheduled.',
+    'trading paused': 'Trading is paused for safety. Please try again later.',
   };
-  return map[reason] ?? (reason ? `Transaction would fail: ${reason}` : 'Transaction would fail (the contract rejected it).');
+  return map[reason] ? t(map[reason]) : reason ? t('Transaction would fail: {r}', { r: reason }) : t('Transaction would fail (the contract rejected it).');
 }

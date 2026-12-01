@@ -60,7 +60,9 @@ const A = compile();
 const keeper = process.env.KEEPER || tw.defaultAddress.base58; // hot key that may only distribute/convert
 const vault = await deploy(tw, A.PandexRewards, [net.v3Factory, net.wtrx, keeper], { userFeePercentage: 100 });
 console.log('rewards vault', vault.address);
-const rfac = await deploy(tw, A.PandexRewardTokenFactory, [], { userFeePercentage: 100 });
+// The reward-token factory has no owner or launchpad binding (the caller becomes each token's launchpad),
+// so a previous deployment can be reused: REUSE_RFAC=T...
+const rfac = process.env.REUSE_RFAC ? { address: process.env.REUSE_RFAC } : await deploy(tw, A.PandexRewardTokenFactory, [], { userFeePercentage: 100 });
 console.log('reward token factory', rfac.address);
 const pad = await deploy(tw, A.PandexLaunchpad, [treasury, virtualTrx.toString(), virtualToken.toString(), 100, 50, createFee.toString(), migrationFee.toString(), rfac.address, vault.address], { userFeePercentage: 100 });
 await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'setLaunchpad', [pad.address]);

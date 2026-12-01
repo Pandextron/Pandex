@@ -19,8 +19,8 @@
   --down: var(--green);
   --radius: 10px;
   --cut: 10px;        /* chamfer size */
-  --font-display: 'Chakra Petch', system-ui, sans-serif;
-  --font-body: 'Inter Variable', Inter, system-ui, sans-serif;
+  --font-display: 'Chakra Petch', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  --font-body: 'Inter Variable', Inter, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   color-scheme: dark;
 }
@@ -266,3 +266,9 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .danger { margin-top: 22px; padding-top: 6px; border-top: 1px solid var(--red-deep); }
 
 .lock-tag { color: var(--muted); }
+
+/* ---- language switch */
+.lang-switch { display: flex; border: 1px solid var(--line-strong); height: 30px; }
+.lang-switch button { background: none; border: 0; color: var(--muted); padding: 0 10px; cursor: pointer; font: 600 12px var(--font-display); letter-spacing: 0.06em; }
+.lang-switch button.on { background: var(--red); color: #fff; }
+.lang-switch button:not(.on):hover { color: var(--text); }

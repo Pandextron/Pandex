@@ -5,6 +5,7 @@ import { useQuery } from '../lib/hooks';
 import { useLaunchpad, withSlippage } from '../wallet/launchpad';
 import { tokens as fmtTokens, trx as fmtTrx, tronscan } from '../lib/format';
 import { Panel } from './ui';
+import { t } from '../lib/i18n';
 
 const SLIPPAGES = [0.02, 0.1, 0.2];
 
@@ -31,8 +32,8 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
   const refreshBal = async () => {
     if (!address) return setBal(null);
     try {
-      const [t, k] = await Promise.all([lp.trxBalance(address), lp.tokenBalance(token.address, address)]);
-      setBal({ trx: t, tok: k });
+      const [tb, k] = await Promise.all([lp.trxBalance(address), lp.tokenBalance(token.address, address)]);
+      setBal({ trx: tb, tok: k });
       if (usdt) setUsdtBal(await lp.tokenBalance(usdt.address, address).catch(() => null));
     } catch { /* node unreachable */ }
   };
@@ -57,7 +58,7 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
           setQuote(`≈ ${fmtTokens(q.tokensOut)} $${token.symbol} · ≈ ${fmtTrx(trxSun)} TRX`);
         } else if (side === 'buy') {
           const q = await lp.quoteBuy(token.address, n);
-          setQuote(`≈ ${fmtTokens(q.tokensOut)} $${token.symbol}` + (q.refund > 0n ? ` · ${fmtTrx(q.refund)} TRX refunded (curve fills)` : ''));
+          setQuote(`≈ ${fmtTokens(q.tokensOut)} $${token.symbol}` + (q.refund > 0n ? ' · ' + t('{n} TRX refunded (curve fills)', { n: fmtTrx(q.refund) }) : ''));
         } else {
           const q = await lp.quoteSell(token.address, parsedTokens());
           setQuote(`≈ ${fmtTrx(q.trxOut, 4)} TRX`);
@@ -89,10 +90,10 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
         const q = await lp.quoteSell(token.address, amt);
         txid = await lp.sell(token.address, amt, withSlippage(q.trxOut, slip));
       }
-      setMsg({ ok: true, text: 'Sent — confirming on TRON (~3–10 s)…' });
+      setMsg({ ok: true, text: t('Sent — confirming on TRON (~3–10 s)…') });
       setLastTx(txid);
       await lp.waitTx(txid);
-      setMsg({ ok: true, text: `${side === 'buy' ? 'Bought' : 'Sold'} ✓` });
+      setMsg({ ok: true, text: side === 'buy' ? t('Bought ✓') : t('Sold ✓') });
       setAmount('');
       refreshBal();
       onTraded();
@@ -105,30 +106,30 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
 
   if (token.migrated) {
     return (
-      <Panel title="Trade">
-        <p className="muted" style={{ marginTop: 0 }}>This token graduated. Its liquidity is locked forever in a SunSwap V3 pool.</p>
-        <a className="btn btn-red btn-block" href={`https://sun.io/#/v3/swap?inputCurrency=TRX&outputCurrency=${token.address}`} target="_blank" rel="noreferrer">Trade on SunSwap ↗</a>
+      <Panel title={t('Trade')}>
+        <p className="muted" style={{ marginTop: 0 }}>{t('This token graduated. Its liquidity is locked forever in a SunSwap V3 pool.')}</p>
+        <a className="btn btn-red btn-block" href={`https://sun.io/#/v3/swap?inputCurrency=TRX&outputCurrency=${token.address}`} target="_blank" rel="noreferrer">{t('Trade on SunSwap ↗')}</a>
       </Panel>
     );
   }
   if (token.complete) {
     return (
-      <Panel title="Trade">
-        <p className="muted" style={{ marginTop: 0 }}>Bonding curve complete. Graduation to SunSwap V3 is in progress — anyone can trigger it.</p>
+      <Panel title={t('Trade')}>
+        <p className="muted" style={{ marginTop: 0 }}>{t('Bonding curve complete. Graduation to SunSwap V3 is in progress — anyone can trigger it.')}</p>
       </Panel>
     );
   }
 
   return (
-    <Panel title="Trade">
+    <Panel title={t('Trade')}>
       <div className="tabs" style={{ width: '100%', marginBottom: 14 }}>
-        <button className={'tab' + (side === 'buy' ? ' on' : '')} style={{ flex: 1 }} onClick={() => { setSide('buy'); setAmount(''); }}>Buy</button>
-        <button className={'tab' + (side === 'sell' ? ' on' : '')} style={{ flex: 1 }} onClick={() => { setSide('sell'); setAmount(''); }}>Sell</button>
+        <button className={'tab' + (side === 'buy' ? ' on' : '')} style={{ flex: 1 }} onClick={() => { setSide('buy'); setAmount(''); }}>{t('Buy')}</button>
+        <button className={'tab' + (side === 'sell' ? ' on' : '')} style={{ flex: 1 }} onClick={() => { setSide('sell'); setAmount(''); }}>{t('Sell')}</button>
       </div>
 
       {side === 'buy' && canZap && (
         <div className="row" style={{ justifyContent: 'space-between', fontSize: 12, marginBottom: 8 }}>
-          <span className="muted">Pay with</span>
+          <span className="muted">{t('Pay with')}</span>
           <div className="row" style={{ gap: 4 }}>
             {(['TRX', 'USDT'] as const).map((p) => (
               <button key={p} className={'btn btn-sm' + (payWith === p ? ' btn-red' : '')} onClick={() => { setPayWith(p); setAmount(''); }}>{p}</button>
@@ -151,11 +152,11 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
             ))}
       </div>
       <div className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
-        <span className="muted">Balance</span>
+        <span className="muted">{t('Balance')}</span>
         <span className="mono">{useUsdt ? (usdtBal === null ? '—' : `${(Number(usdtBal) / 10 ** (usdt?.decimals ?? 6)).toLocaleString('en-US', { maximumFractionDigits: 2 })} USDT`) : bal ? (side === 'buy' ? `${fmtTrx(bal.trx)} TRX` : `${fmtTokens(bal.tok)} $${token.symbol}`) : '—'}</span>
       </div>
       <div className="row" style={{ justifyContent: 'space-between', fontSize: 12, margin: '8px 0 12px' }}>
-        <span className="muted">Max slippage</span>
+        <span className="muted">{t('Max slippage')}</span>
         <div className="row" style={{ gap: 4 }}>
           {SLIPPAGES.map((s) => (
             <button key={s} className={'btn btn-sm' + (slip === s ? ' btn-red' : '')} onClick={() => setSlip(s)}>{s * 100}%</button>
@@ -164,11 +165,11 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
       </div>
       <div className="mono" style={{ minHeight: 20, fontSize: 13, marginBottom: 10 }}>{quote}</div>
       <button className="btn btn-red btn-block" disabled={!connected || busy || !(Number(amount) > 0)} onClick={submit}>
-        {!connected ? 'Connect wallet' : busy ? 'Confirm in wallet…' : side === 'buy' ? `Buy $${token.symbol}` : `Sell $${token.symbol}`}
+        {!connected ? t('Connect wallet') : busy ? t('Confirm in wallet…') : side === 'buy' ? t('Buy {s}', { s: '$' + token.symbol }) : t('Sell {s}', { s: '$' + token.symbol })}
       </button>
       {msg && <p className={msg.ok ? 'ok' : 'err'} style={{ marginBottom: 0 }}>{msg.text}</p>}
-      {lastTx && <p style={{ fontSize: 11, margin: '4px 0 0' }}><a className="dim" href={tronscan(`transaction/${lastTx}`)} target="_blank" rel="noreferrer noopener">Last transaction on Tronscan ↗</a></p>}
-      <p className="dim" style={{ fontSize: 11, marginBottom: 0 }}>1% fee per trade.{useUsdt ? ' USDT is swapped to TRX on SunSwap in the same transaction; the first time, your wallet also asks you to approve USDT.' : ''}</p>
+      {lastTx && <p style={{ fontSize: 11, margin: '4px 0 0' }}><a className="dim" href={tronscan(`transaction/${lastTx}`)} target="_blank" rel="noreferrer noopener">{t('Last transaction on Tronscan ↗')}</a></p>}
+      <p className="dim" style={{ fontSize: 11, marginBottom: 0 }}>{t('1% fee per trade.')}{useUsdt ? ' ' + t('USDT is swapped to TRX on SunSwap in the same transaction; the first time, your wallet also asks you to approve USDT.') : ''}</p>
     </Panel>
   );
 }

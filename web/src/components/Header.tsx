@@ -4,6 +4,7 @@ import { WalletActionButton } from '@tronweb3/tronwallet-adapter-react-ui';
 import { useColorMode, useLiveFeed } from '../lib/hooks';
 import { short, trx } from '../lib/format';
 import { config } from '../config';
+import { LangSwitch, t } from '../lib/i18n';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -19,8 +20,8 @@ export function Header() {
           <b>PANDEX</b>
         </Link>
         <nav className="nav">
-          <NavLink to="/" end>Board</NavLink>
-          <NavLink to="/create">Create</NavLink>
+          <NavLink to="/" end>{t('Board')}</NavLink>
+          <NavLink to="/create">{t('Create')}</NavLink>
         </nav>
         <form
           className="search"
@@ -32,13 +33,14 @@ export function Header() {
           }}
         >
           <span className="dim">⌕</span>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, ticker or contract" aria-label="Search tokens" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Search name, ticker or contract')} aria-label="Search tokens" />
         </form>
         <div className="spacer" />
-        <button className="btn btn-ghost btn-sm nav-hide-sm" onClick={toggle} title="Price color convention">
-          <span className={mode === 'cn' ? 'up' : 'down'}>▲</span> {mode === 'cn' ? 'Red = up' : 'Green = up'}
+        <button className="btn btn-ghost btn-sm nav-hide-sm" onClick={toggle} title={t('Price color convention')}>
+          <span className={mode === 'cn' ? 'up' : 'down'}>▲</span> {mode === 'cn' ? t('Red = up') : t('Green = up')}
         </button>
         {config.network !== 'Mainnet' && <span className="chip chip-red nav-hide-sm">{config.network === 'Unknown' ? 'LOCAL' : config.network.toUpperCase()}</span>}
+        <LangSwitch />
         <WalletActionButton />
       </div>
       <LiveTicker />
@@ -56,11 +58,11 @@ function LiveTicker() {
         {items.map((e, i) =>
           e.type === 'trade' ? (
             <Link key={i} to={`/t/${e.token}`}>
-              <b className={e.isBuy ? 'up' : 'down'}>{e.isBuy ? 'BUY' : 'SELL'}</b> {short(e.trader ?? '')} · {trx(e.trx ?? '0')} TRX
+              <b className={e.isBuy ? 'up' : 'down'}>{e.isBuy ? t('BUY') : t('SELL')}</b> {short(e.trader ?? '')} · {trx(e.trx ?? '0')} TRX
             </Link>
           ) : (
             <Link key={i} to={`/t/${e.token}`}>
-              <b className="up">NEW</b> ${e.symbol} · {e.name}
+              <b className="up">{t('NEW')}</b> ${e.symbol} · {e.name}
             </Link>
           ),
         )}
@@ -72,8 +74,8 @@ function LiveTicker() {
 export function Footer() {
   return (
     <footer className="footer">
-      PANDEX · RED MEANS UP · Non-custodial interface on TRON. Tokens can go to zero. Pairing is pricing, not ownership.
-      Holder rewards are discretionary and not income. Not available in the US, UK, Canada or sanctioned regions. · <Link to="/terms" className="up">Terms of Use</Link> · Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer noopener">TradingView</a>
+      PANDEX · {t('RED MEANS UP')} · {t('Non-custodial interface on TRON. Tokens can go to zero. Pairing is pricing, not ownership.')}{' '}
+      {t('Holder rewards are discretionary and not income. Not available in the US, UK, Canada or sanctioned regions.')} · <Link to="/terms" className="up">{t('Terms of Use')}</Link> · {t('Charts by')} <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer noopener">TradingView</a>
     </footer>
   );
 }

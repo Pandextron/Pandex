@@ -1,4 +1,5 @@
 import { short } from '../lib/format';
+import { t } from '../lib/i18n';
 
 export const SPLIT_COLORS = {
   wallets: ['#ff2338', '#ff6b7a', '#ffa3ad'],
@@ -17,14 +18,14 @@ export function splitParts(
 ): SplitPart[] {
   const parts: SplitPart[] = recipients.map((r, i) => ({
     kind: 'wallet',
-    label: r.address && (r.address === opts.creator || r.address === opts.me) ? (r.address === opts.me ? 'Your wallet' : 'Creator wallet') : `Wallet ${i + 1}`,
-    sub: r.address ? short(r.address) : 'address not set',
+    label: r.address && (r.address === opts.creator || r.address === opts.me) ? (r.address === opts.me ? t('Your wallet') : t('Creator wallet')) : t('Wallet {n}', { n: i + 1 }),
+    sub: r.address ? short(r.address) : t('address not set'),
     pct: r.bps / 100,
     color: SPLIT_COLORS.wallets[i] ?? SPLIT_COLORS.wallets[0],
     struck: opts.inactive,
   }));
-  if (holderBps > 0) parts.push({ kind: 'holders', label: 'Holder rewards', sub: `paid in ${opts.rewardSymbol ?? 'TRX'}`, pct: holderBps / 100, color: SPLIT_COLORS.holders });
-  if (burnBps > 0) parts.push({ kind: 'burn', label: 'Buyback & burn', sub: 'buys the token and burns it', pct: burnBps / 100, color: SPLIT_COLORS.burn });
+  if (holderBps > 0) parts.push({ kind: 'holders', label: t('Holder rewards'), sub: t('paid in {s}', { s: opts.rewardSymbol ?? 'TRX' }), pct: holderBps / 100, color: SPLIT_COLORS.holders });
+  if (burnBps > 0) parts.push({ kind: 'burn', label: t('Buyback & burn'), sub: t('buys the token and burns it'), pct: burnBps / 100, color: SPLIT_COLORS.burn });
   return parts;
 }
 

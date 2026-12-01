@@ -5,13 +5,14 @@ import { useLiveFeed, useQuery } from '../lib/hooks';
 import { usd, pct, short } from '../lib/format';
 import { TokenCard } from '../components/TokenCard';
 import { Empty, Progress, TokenImage } from '../components/ui';
+import { t } from '../lib/i18n';
 
 const BASE = import.meta.env.BASE_URL;
 const SORTS = [
   { k: 'active', label: 'Trending' },
   { k: 'new', label: 'New' },
   { k: 'mcap', label: 'Market cap' },
-  { k: 'volume', label: 'Volume' },
+  { k: 'volume', label: 'Volume' }, // labels pass through t()
 ] as const;
 
 export function Board() {
@@ -31,16 +32,16 @@ export function Board() {
     <div className="shell">
       <section className="hero">
         <div className="facet hero-copy">
-          <h1>Launch on TRON.<br /><span>Red means up.</span></h1>
-          <p>Fair-launch memecoins on a bonding curve. When the curve fills, liquidity moves to SunSwap V3 and is locked forever. No presale, no team allocation, no rug-pull switch.</p>
+          <h1>{t('Launch on TRON.')}<br /><span>{t('Red means up.')}</span></h1>
+          <p>{t('Fair-launch memecoins on a bonding curve. When the curve fills, liquidity moves to SunSwap V3 and is locked forever. No presale, no team allocation, no rug-pull switch.')}</p>
           <div className="row">
-            <Link to="/create" className="btn btn-red">Launch a token</Link>
-            <a href="#board" className="btn btn-ghost">Explore</a>
+            <Link to="/create" className="btn btn-red">{t('Launch a token')}</Link>
+            <a href="#board" className="btn btn-ghost">{t('Explore')}</a>
           </div>
           <img className="mark" src={`${BASE}panda-512.png`} alt="" />
         </div>
         <div className="facet koth">
-          <div className="label">♛ King of the hill</div>
+          <div className="label">♛ {t('King of the hill')}</div>
           {king ? (
             <Link to={`/t/${king.address}`} style={{ display: 'block', marginTop: 12 }}>
               <div className="row" style={{ gap: 14 }}>
@@ -48,17 +49,17 @@ export function Board() {
                 <div style={{ minWidth: 0 }}>
                   <div style={{ font: '700 22px var(--font-display)' }}>{king.name}</div>
                   <div className="mono" style={{ color: 'var(--red-hot)' }}>${king.symbol}</div>
-                  <div className="dim mono" style={{ fontSize: 11 }}>by {short(king.creator)}</div>
+                  <div className="dim mono" style={{ fontSize: 11 }}>{t('by')} {short(king.creator)}</div>
                 </div>
               </div>
               <div className="row" style={{ justifyContent: 'space-between', margin: '16px 0 8px' }}>
                 <span className="mcap">{usd(king.mcapUsd)}</span>
-                <span className="mono up">{pct(king.progress)} to graduation</span>
+                <span className="mono up">{t('{p} to graduation', { p: pct(king.progress) })}</span>
               </div>
               <Progress value={king.progress} />
             </Link>
           ) : (
-            <p className="muted">No one on the hill yet. Be first.</p>
+            <p className="muted">{t('No one on the hill yet. Be first.')}</p>
           )}
         </div>
       </section>
@@ -66,27 +67,27 @@ export function Board() {
       {behind > 100 && (
         <div className="facet panel row" role="status" style={{ marginBottom: 14, borderColor: 'var(--red-deep)' }}>
           <span className="up">●</span>
-          <span style={{ fontSize: 13 }}>Syncing with TRON… <b className="mono">{behind.toLocaleString('en-US')}</b> blocks to go (about {Math.max(1, Math.ceil(behind / 4500))} min). New launches and trades still show up right away.</span>
+          <span style={{ fontSize: 13 }}>{t('Syncing with TRON… {n} blocks to go (about {m} min). New launches and trades still show up right away.', { n: behind.toLocaleString('en-US'), m: Math.max(1, Math.ceil(behind / 4500)) })}</span>
         </div>
       )}
       <div className="section-head" id="board">
         <div className="tabs">
           {SORTS.map((s) => (
-            <button key={s.k} className={'tab' + (sort === s.k ? ' on' : '')} onClick={() => setSort(s.k)}>{s.label}</button>
+            <button key={s.k} className={'tab' + (sort === s.k ? ' on' : '')} onClick={() => setSort(s.k)}>{t(s.label)}</button>
           ))}
         </div>
         <div className="tabs">
-          <button className={'tab' + (status === 'curve' ? ' on' : '')} onClick={() => setStatus('curve')}>On curve</button>
-          <button className={'tab' + (status === 'graduated' ? ' on' : '')} onClick={() => setStatus('graduated')}>Graduated</button>
+          <button className={'tab' + (status === 'curve' ? ' on' : '')} onClick={() => setStatus('curve')}>{t('On curve')}</button>
+          <button className={'tab' + (status === 'graduated' ? ' on' : '')} onClick={() => setStatus('graduated')}>{t('Graduated')}</button>
         </div>
       </div>
-      {q && <p className="muted">Results for “{q}” · <Link to="/" className="up">clear</Link></p>}
+      {q && <p className="muted">{t('Results for “{q}”', { q })} · <Link to="/" className="up">{t('clear')}</Link></p>}
 
       {list.error && !list.data ? (
-        <Empty title="Can't reach the Pandex API">{list.error}</Empty>
+        <Empty title={t("Can't reach the Pandex API")}>{list.error}</Empty>
       ) : list.data && list.data.items.length === 0 ? (
-        <Empty title={status === 'graduated' ? 'No graduated tokens yet' : 'No tokens yet'}>
-          <Link to="/create" className="up">Launch the first one →</Link>
+        <Empty title={status === 'graduated' ? t('No graduated tokens yet') : t('No tokens yet')}>
+          <Link to="/create" className="up">{t('Launch the first one →')}</Link>
         </Empty>
       ) : (
         <div className="grid-cards">
