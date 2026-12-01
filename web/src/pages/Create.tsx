@@ -9,6 +9,7 @@ import { FeeSplit, splitParts } from '../components/FeeSplit';
 import { useLaunchpad, validateFeeRouting, type FeeRouting } from '../wallet/launchpad';
 import { Panel } from '../components/ui';
 import { tronscan } from '../lib/format';
+import { config } from '../config';
 import { t } from '../lib/i18n';
 
 const CREATE_FEE_TRX = 20;
@@ -43,6 +44,25 @@ export function Create() {
   const [step, setStep] = useState<Step>('idle');
   const [pledge, setPledge] = useState(false);
   const [lockFees, setLockFees] = useState(false);
+  // Older launchpads have no createTokenLocked: probe once (a supported call reverts with "create fee" at 0 TRX).
+  const [canLock, setCanLock] = useState(false);
+  useEffect(() => {
+    const L = config.launchpad;
+    if (!L) return;
+    // Raw node API: TronWeb hides revert reasons. A supported function reverts WITH a reason ("create fee").
+    const param = lp.tw.utils.abi.encodeParams(
+      ['string', 'string', 'bytes32', 'address[]', 'uint16[]', 'uint16', 'uint16', 'address', 'uint256', 'uint256', 'uint256'],
+      ['x', 'X', '0x' + '00'.repeat(32), [], [], 0, 0, '0x0000000000000000000000000000000000000000', 0, 0, Math.floor(Date.now() / 1000) + 600],
+    ).slice(2);
+    fetch(config.tronNode + '/wallet/triggerconstantcontract', {
+      method: 'POST',
+      body: JSON.stringify({ owner_address: L, contract_address: L, function_selector: 'createTokenLocked(string,string,bytes32,address[],uint16[],uint16,uint16,address,uint256,uint256,uint256)', parameter: param, visible: true }),
+    })
+      .then((r) => r.json())
+      .then((r: { constant_result?: string[] }) => setCanLock(/^08c379a0/.test(r.constant_result?.[0] ?? '')))
+      .catch(() => setCanLock(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [txid, setTxid] = useState<string | null>(null);
   const [stepStarted, setStepStarted] = useState(Date.now());
   const [, setNow] = useState(0);
@@ -115,7 +135,7 @@ export function Create() {
 
       setStep('sign');
       setTxid(null);
-      const sentId = await lp.createToken(name.trim(), symbol.trim(), metadataHash, CREATE_FEE_TRX, Number(initialBuy) || 0, routing, lockFees);
+      const sentId = await lp.createToken(name.trim(), symbol.trim(), metadataHash, CREATE_FEE_TRX, Number(initialBuy) || 0, routing, lockFees && canLock);
       setTxid(sentId);
       setStep('confirm');
       const info = await lp.waitTx(sentId);
@@ -238,10 +258,10 @@ export function Create() {
             </label>
           </div>
         )}
-        <label className={'choice' + (lockFees ? ' on' : '')} style={{ marginTop: 14 }}>
+        {canLock && <label className={'choice' + (lockFees ? ' on' : '')} style={{ marginTop: 14 }}>
           <input type="checkbox" checked={lockFees} onChange={(e) => setLockFees(e.target.checked)} />
           <span><b>🔒 {t('Lock this split forever')}</b><br />{t('Nobody, including you, can ever change it. Your token shows a "Fees locked" badge. Unticked, you can change it later with a 24-hour public delay; the burn + holder share can then only go up, never down.')}</span>
-        </label>
+        </label>}
         {(recipients.length > 0 || burnPct + holderPct > 100) && (
           <p className={walletsTotal + burnPct + holderPct === 100 || (recipients.length === 0 && burnPct + holderPct <= 100) ? 'ok' : 'err'} style={{ marginBottom: 0 }}>
             {t('Total')}: {(recipients.length ? walletsTotal : 100 - burnPct - holderPct) + burnPct + holderPct}% {walletsTotal + burnPct + holderPct === 100 || (recipients.length === 0 && burnPct + holderPct <= 100) ? '✓' : t('(must be 100%)')}
