@@ -5,9 +5,10 @@ import { useWallet } from '@tronweb3/tronwallet-adapter-react-hooks';
 import { api } from '../lib/api';
 import { useQuery } from '../lib/hooks';
 import { useSession } from '../wallet/session';
+import { FeeSplit, splitParts } from '../components/FeeSplit';
 import { useLaunchpad, validateFeeRouting, type FeeRouting } from '../wallet/launchpad';
 import { Panel } from '../components/ui';
-import { short, tronscan } from '../lib/format';
+import { tronscan } from '../lib/format';
 
 const CREATE_FEE_TRX = 20;
 const MAX_IMAGE = 1_000_000;
@@ -178,19 +179,20 @@ export function Create() {
       <div style={{ height: 16 }} />
       <Panel title="Creator fees" right={<span className="chip">0.5% of every trade</span>}>
         <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>Choose where your creator share goes: your wallet, a marketing or team wallet, buyback &amp; burn, holders. You stay the <b>fee admin</b>: you can change it later (24-hour public delay), hand it to a new team, or renounce it.</p>
-        <div className="split-bar" style={{ marginBottom: 12 }}>
-          {recipients.length === 0 ? <i style={{ width: 100 - burnPct - holderPct + '%', background: COLORS[0] }} /> : recipients.map((r, i) => <i key={i} style={{ width: (Number(r.pct) || 0) + '%', background: COLORS[i] }} />)}
-          {holderPct > 0 && <i style={{ width: holderPct + '%', background: '#ffd24a' }} />}
-          {burnPct > 0 && <i style={{ width: burnPct + '%', background: '#5c5c68' }} />}
-        </div>
+        <FeeSplit parts={splitParts(
+          recipients.length === 0
+            ? [{ address: address ?? '', bps: Math.max(0, 100 - burnPct - holderPct) * 100 }]
+            : recipients.map((r) => ({ address: r.address, bps: Math.round((Number(r.pct) || 0) * 100) })),
+          holderPct * 100, burnPct * 100,
+          { me: address, rewardSymbol: rewardTokens.find((x) => x.address === rewardToken)?.symbol },
+        ).filter((p) => p.pct > 0 || p.kind === 'wallet')} />
+        <div style={{ height: 14 }} />
         {recipients.length === 0 ? (
-          <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 13 }}>
-            <span>You {address ? `(${short(address)})` : ''}</span><span>{Math.max(0, 100 - burnPct - holderPct)}%</span>
-          </div>
+          <div className="muted" style={{ fontSize: 13 }}>Your wallet gets the rest. Add wallets to split it (e.g. marketing, team).</div>
         ) : (
           recipients.map((r, i) => (
             <div key={i} className="row" style={{ marginBottom: 8 }}>
-              <i style={{ width: 10, height: 10, background: COLORS[i], flex: 'none' }} />
+              <span className="swatch" style={{ background: COLORS[i] }} />
               <input className="input mono" style={{ flex: 1 }} value={r.address} placeholder="T… wallet address" onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, address: e.target.value } : x)))} />
               <input className="input mono" style={{ width: 80 }} value={r.pct} inputMode="decimal" onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, pct: e.target.value.replace(/[^0-9.]/g, '') } : x)))} />
               <span className="muted">%</span>
