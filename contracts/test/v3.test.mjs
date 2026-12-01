@@ -116,6 +116,25 @@ test('fee admin: holder share can only go up; standard tokens cannot add rewards
   assert.equal(Number((await (await pad(alice)).pendingFeeConfig(rt).call()).effectiveAt), 0);
 });
 
+test('fee admin: community share (burn + holders) can move between burn and holders but never shrink', async () => {
+  const rt = await launch(alice, 'Switch Panda', { recipients: [addr(alice)], bps: [3000], burnBps: 4000, holderBps: 3000, minHold: 1n * E18 });
+  const pa = await pad(alice);
+  await send(alice, pa, 'proposeFeeConfig', [rt, [addr(alice)], [3000], 1000, 6000]); // burn -> holders, same total
+  await send(alice, pa, 'proposeFeeConfig', [rt, [addr(alice)], [1000], 3000, 6000]); // creator gives more to community
+  await assert.rejects(send(alice, pa, 'proposeFeeConfig', [rt, [addr(alice)], [4000], 3000, 3000]), /community share can only go up|REVERT/);
+});
+
+test('createTokenLocked: fee split frozen from the first block', async () => {
+  const r = await send(alice, await pad(alice), 'createTokenLocked',
+    ['Locked Panda', 'LOCKP', '0x' + '55'.repeat(32), [addr(alice)], [5000], 5000, 0, ZERO, 0, 0, deadline()], { callValue: Number(30n * SUN) });
+  const token = createdToken(alice, r);
+  const pa = await pad(alice);
+  assert.equal(alice.address.fromHex(await pa.feeAdmin(token).call()), ZERO);
+  assert.ok((await balanceOf(token, addr(alice))) > 0n, 'first buy still works');
+  await assert.rejects(send(alice, pa, 'proposeFeeConfig', [token, [addr(alice)], [10000], 0, 0]), /fee admin|REVERT/);
+  assert.equal(await pa.isInactive(token).call(), false);
+});
+
 test('fee admin: two-step handover to a new team, then renounce freezes routing', async () => {
   const token = await launch(alice, 'Handover Panda');
   const pa = await pad(alice), pd = await pad(dave);

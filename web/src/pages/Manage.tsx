@@ -95,7 +95,7 @@ export function Manage() {
           {t.rewards && (
             <div className="edit-row">
               <span className="swatch" style={{ background: '#ffd24a' }} />
-              <label>Holder rewards <small>(can only go up: now {curHolder / 100}%)</small></label>
+              <label>Holder rewards</label>
               <input className="input mono pct-in" inputMode="decimal" value={holderPct} onChange={(e) => setHolderPct(e.target.value)} aria-label="Holders %" />
               <span>%</span>
             </div>
@@ -107,7 +107,16 @@ export function Manage() {
             <span>%</span>
           </div>
           <p className={total === 100 ? 'help' : 'err'} style={{ fontSize: 14 }}>Total {total}%{total === 100 ? ' ✓' : ' (must be 100%)'}</p>
-          <button className="btn btn-red btn-block" disabled={busy || total !== 100 || !changed} onClick={() => run('Change scheduled', () => lp.proposeFeeConfig(token, draft))}>Save change</button>
+          {(() => {
+            const minCommunity = (cfg.burnBps + curHolder) / 100;
+            const community = (Number(burnPct) || 0) + (Number(holderPct) || 0);
+            return (
+              <p className={community >= minCommunity ? 'help' : 'err'} style={{ fontSize: 14 }}>
+                Burn + holder rewards: {community}% (must stay at least {minCommunity}%). You can move it between burn and holders, or give more, but never take it back.
+              </p>
+            );
+          })()}
+          <button className="btn btn-red btn-block" disabled={busy || total !== 100 || !changed || (Number(burnPct) || 0) + (Number(holderPct) || 0) < (cfg.burnBps + curHolder) / 100} onClick={() => run('Change scheduled', () => lp.proposeFeeConfig(token, draft))}>Save change</button>
           <p className="help">To protect holders, changes are shown publicly and go live after <b>24 hours</b>.</p>
         </section>
 

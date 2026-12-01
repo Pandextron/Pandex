@@ -109,11 +109,11 @@ export function useLaunchpad() {
    * Omit `fees` to send 100% to the creator.
    */
   const createToken = useCallback(
-    (name: string, symbol: string, metadataHash: string, createFeeTrx: number, initialBuyTrx = 0, fees?: FeeRouting) => {
+    (name: string, symbol: string, metadataHash: string, createFeeTrx: number, initialBuyTrx = 0, fees?: FeeRouting, lockFees = false) => {
       const f: FeeRouting = fees ?? { recipients: [], burnBps: 0 };
       validateFeeRouting(f);
       return call(
-        'createToken(string,string,bytes32,address[],uint16[],uint16,uint16,address,uint256,uint256,uint256)',
+        (lockFees ? 'createTokenLocked' : 'createToken') + '(string,string,bytes32,address[],uint16[],uint16,uint16,address,uint256,uint256,uint256)',
         [
           { type: 'string', value: name },
           { type: 'string', value: symbol },
@@ -449,6 +449,7 @@ export function explainRevert(hex?: string): string {
     'nothing to claim': 'Nothing to claim yet.',
     'fee admin': 'Only the token\'s fee admin can do this.',
     'holder share can only go up': 'The holder rewards share can only stay the same or go up.',
+    'community share can only go up': 'Burn + holder rewards together can only stay the same or go up.',
     'no rewards on this token': 'This token was launched without holder rewards, so it can\'t add them.',
     'not due': 'The 24-hour waiting period is not over yet.',
     'held by fee admin': 'The fee admin is holding these burns (at most 7 days).',

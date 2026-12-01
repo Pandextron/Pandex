@@ -41,6 +41,7 @@ export function Create() {
   const rewardTokens = appConfig.data?.rewardTokens ?? [{ symbol: 'TRX', address: 'TRX', decimals: 6 }];
   const [step, setStep] = useState<Step>('idle');
   const [pledge, setPledge] = useState(false);
+  const [lockFees, setLockFees] = useState(false);
   const [txid, setTxid] = useState<string | null>(null);
   const [stepStarted, setStepStarted] = useState(Date.now());
   const [, setNow] = useState(0);
@@ -113,7 +114,7 @@ export function Create() {
 
       setStep('sign');
       setTxid(null);
-      const sentId = await lp.createToken(name.trim(), symbol.trim(), metadataHash, CREATE_FEE_TRX, Number(initialBuy) || 0, routing);
+      const sentId = await lp.createToken(name.trim(), symbol.trim(), metadataHash, CREATE_FEE_TRX, Number(initialBuy) || 0, routing, lockFees);
       setTxid(sentId);
       setStep('confirm');
       const info = await lp.waitTx(sentId);
@@ -236,6 +237,10 @@ export function Create() {
             </label>
           </div>
         )}
+        <label className={'choice' + (lockFees ? ' on' : '')} style={{ marginTop: 14 }}>
+          <input type="checkbox" checked={lockFees} onChange={(e) => setLockFees(e.target.checked)} />
+          <span><b>🔒 Lock this split forever</b><br />Nobody, including you, can ever change it. Your token shows a "Fees locked" badge. Unticked, you can change it later with a 24-hour public delay; the burn + holder share can then only go up, never down.</span>
+        </label>
         {(recipients.length > 0 || burnPct + holderPct > 100) && (
           <p className={walletsTotal + burnPct + holderPct === 100 || (recipients.length === 0 && burnPct + holderPct <= 100) ? 'ok' : 'err'} style={{ marginBottom: 0 }}>
             Total: {(recipients.length ? walletsTotal : 100 - burnPct - holderPct) + burnPct + holderPct}% {walletsTotal + burnPct + holderPct === 100 || (recipients.length === 0 && burnPct + holderPct <= 100) ? '✓' : '(must be 100%)'}
@@ -256,7 +261,7 @@ export function Create() {
       <div className="facet panel row" style={{ flexWrap: 'wrap' }}>
         <div className="mono" style={{ fontSize: 13 }}>
           <div>Launch fee <b>{CREATE_FEE_TRX} TRX</b>{Number(initialBuy) > 0 && <> + first buy <b>{initialBuy} TRX</b></>}</div>
-          <div className="dim" style={{ fontSize: 11 }}>Name and ticker can't be changed after launch. Fee routing changes take 24 hours to go live, and the holder share can only go up.</div>
+          <div className="dim" style={{ fontSize: 11 }}>Name and ticker can't be changed after launch.</div>
         </div>
         <div className="spacer" />
         <button className="btn btn-red" style={{ minWidth: 260 }} disabled={!connected || !!formError || busy} onClick={launch}>

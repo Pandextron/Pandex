@@ -38,7 +38,8 @@ interface IRewardToken {
 ///      holder-rewards share (paid in TRX or an allowlisted reward token, claimed or auto-paid to holders above a
 ///      minimum balance). Trades only add to one per-token pot (cheap); anyone can trigger distribution.
 ///      Each token has a FEE ADMIN (the creator at launch) who can:
-///        - change the routing, effective after a 24h public delay; the holder share can only go UP
+///        - change the routing, effective after a 24h public delay; the community share (burn + holder
+///          rewards) can only go UP, though it may move between burn and holder rewards
 ///        - hand the role to another wallet (two-step), or renounce it (routing frozen forever)
 ///        - hold burns and fire them when it wants (max 7 days, then anyone can fire them)
 ///      If the fee admin does nothing on-chain for 30 days, the wallet share is redirected to holders and burn
@@ -233,6 +234,40 @@ contract PandexLaunchpad {
         uint256 minTokensOut,
         uint256 deadline
     ) external payable nonReentrant whenNotPaused beforeDeadline(deadline) returns (address token, uint256 bought) {
+        return _createToken(name_, symbol_, metadataHash, recipients, recipientBps, burnBps, holderBps, rewardToken, minHolderBalance, minTokensOut, false);
+    }
+
+    /// @notice Same as createToken, but the fee split is locked forever in the same transaction
+    ///         (the fee manager role is renounced at launch).
+    function createTokenLocked(
+        string calldata name_,
+        string calldata symbol_,
+        bytes32 metadataHash,
+        address[] calldata recipients,
+        uint16[] calldata recipientBps,
+        uint16 burnBps,
+        uint16 holderBps,
+        address rewardToken,
+        uint256 minHolderBalance,
+        uint256 minTokensOut,
+        uint256 deadline
+    ) external payable nonReentrant whenNotPaused beforeDeadline(deadline) returns (address token, uint256 bought) {
+        return _createToken(name_, symbol_, metadataHash, recipients, recipientBps, burnBps, holderBps, rewardToken, minHolderBalance, minTokensOut, true);
+    }
+
+    function _createToken(
+        string calldata name_,
+        string calldata symbol_,
+        bytes32 metadataHash,
+        address[] calldata recipients,
+        uint16[] calldata recipientBps,
+        uint16 burnBps,
+        uint16 holderBps,
+        address rewardToken,
+        uint256 minHolderBalance,
+        uint256 minTokensOut,
+        bool lockFees
+    ) internal returns (address token, uint256 bought) {
         require(!creationPaused, "paused");
         require(msg.value >= createFee, "create fee");
         FeeConfig memory fc = _validateFeeConfig(recipients, recipientBps, burnBps, holderBps);
@@ -241,6 +276,10 @@ contract PandexLaunchpad {
             require(minHolderBalance <= TOTAL_SUPPLY / 100, "min balance"); // at most 1% of supply
         }
         token = _launch(name_, symbol_, metadataHash, fc, rewardToken, minHolderBalance);
+        if (lockFees) {
+            feeAdmin[token] = address(0);
+            emit FeeAdminChanged(token, msg.sender, address(0));
+        }
 
         uint256 rest = msg.value - createFee;
         if (rest > 0) {
@@ -439,8 +478,8 @@ contract PandexLaunchpad {
     }
 
     // ---------------------------------------------------------------- fee admin
-    /// @notice Propose a new fee routing. Takes effect after CONFIG_DELAY (shown publicly meanwhile).
-    ///         The holder share can only stay the same or go up.
+    /// @notice Propose a new fee routing. Takes effect after the config delay (shown publicly meanwhile).
+    ///         The community share (burn + holder rewards) can only stay the same or go up.
     function proposeFeeConfig(
         address token,
         address[] calldata recipients,
@@ -448,7 +487,10 @@ contract PandexLaunchpad {
         uint16 burnBps,
         uint16 holderBps
     ) external onlyFeeAdmin(token) {
-        require(holderBps >= _feeConfig[token].holderBps, "holder share can only go up");
+        FeeConfig memory cur = _feeConfig[token];
+        // Buyers are protected: the community share (burn + holder rewards) can never shrink.
+        // The fee manager may move it between burn and holder rewards, or change the wallets.
+        require(uint256(burnBps) + holderBps >= uint256(cur.burnBps) + cur.holderBps, "community share can only go up");
         require(holderBps == 0 || isRewardToken[token], "no rewards on this token");
         FeeConfig memory fc = _validateFeeConfig(recipients, recipientBps, burnBps, holderBps);
         uint64 at = uint64(block.timestamp + configDelay());
