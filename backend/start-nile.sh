@@ -9,7 +9,10 @@ mkdir -p data
 [ -f data/session-secret.txt ] || openssl rand -hex 32 > data/session-secret.txt
 export SESSION_SECRET="$(cat data/session-secret.txt)"
 export TRON_NODE=https://nile.trongrid.io
-export LAUNCHPAD_ADDRESS=TGEWJV6n3s7WS425iWFiYV5bdxqjwWjJxf
-export START_BLOCK=73145783
+DEP=../contracts/deployments/nile.json
+j() { node -p "require('$DEP').$1 || ''"; }
+export LAUNCHPAD_ADDRESS="$(j launchpad)" START_BLOCK="$(j startBlock)" MIGRATOR_ADDRESS="$(j migrator)"
+export REWARDS_VAULT_ADDRESS="$(j rewardsVault)" ZAP_ADDRESS="$(j zap)"
+[ -f data/keeper-key.txt ] && export KEEPER_KEY="$(cat data/keeper-key.txt)"
 export REWARD_TOKENS=USDT:TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf:6,SUN:TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt:18
 npm start

@@ -22,9 +22,22 @@ if not exist data\session-secret.txt (
 set /p SESSION_SECRET=<data\session-secret.txt
 
 set TRON_NODE=https://nile.trongrid.io
-set LAUNCHPAD_ADDRESS=TGEWJV6n3s7WS425iWFiYV5bdxqjwWjJxf
-set START_BLOCK=73145783
+REM Contract addresses come from the latest Nile deployment file (no edits needed after a redeploy).
+set DEP=../contracts/deployments/nile.json
+for /f "delims=" %%a in ('node -p "require('%DEP%').launchpad"') do set LAUNCHPAD_ADDRESS=%%a
+for /f "delims=" %%a in ('node -p "require('%DEP%').startBlock"') do set START_BLOCK=%%a
+for /f "delims=" %%a in ('node -p "require('%DEP%').migrator"') do set MIGRATOR_ADDRESS=%%a
+for /f "delims=" %%a in ('node -p "require('%DEP%').rewardsVault"') do set REWARDS_VAULT_ADDRESS=%%a
+for /f "delims=" %%a in ('node -p "require('%DEP%').zap || ''"') do set ZAP_ADDRESS=%%a
 set REWARD_TOKENS=USDT:TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf:6,SUN:TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt:18
+
+REM Optional: the bot (keeper). Put its private key in data\keeper-key.txt to switch it on.
+if exist data\keeper-key.txt (
+  set /p KEEPER_KEY=<data\keeper-key.txt
+  echo Keeper bot: ON
+) else (
+  echo Keeper bot: off ^(no data\keeper-key.txt^)
+)
 
 echo === Starting Pandex backend on http://127.0.0.1:8787 (keep this window open) ===
 call npm start
