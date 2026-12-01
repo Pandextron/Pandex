@@ -112,3 +112,15 @@ A 1% fee covers a rented-energy subsidy on trades above roughly $50–66.
 10. [ ] Name / brand; own repo
 
 **Open questions for you:** OK on the four ⏳ decisions above? Name? When to create the separate repo?
+
+## 7. Backlog: saved for later (2026-12-01)
+- **Docs pages** (Brew.family style): "Create your token", "Explore & trade", "Fees & rewards".
+- **Contracts page**: every Pandex contract address + Tronscan link + plain-language role.
+- **Disclaimer wording** to borrow: "self-declaration, not identity verification", "listings and rankings are
+  not endorsements", "prices and charts may be delayed"; publish limits such as "protocol share cannot exceed 50%".
+- **Add-liquidity page** for graduated tokens (users LP into the SunSwap pool and earn fees).
+- **Multi-pair / any-token pairing** (incl. stock tokens) as a future contract version.
+- **Wallet labels** for fee recipients ("Marketing", "Dev").
+- **Stats / investor page** + CSV export; points program; Pandex token (points first, token 2-4 months after mainnet).
+- Note from Brew analysis: direct-to-V3-pool launches (no curve) cost ~5.2M energy (~520 TRX) per launch on TRON,
+  so the bonding curve stays the right model here.
