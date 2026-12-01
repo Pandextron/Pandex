@@ -12,4 +12,5 @@ contract TestLaunchpad is PandexLaunchpad {
     function configDelay() public pure override returns (uint256) { return 6; }
     function inactivityPeriod() public pure override returns (uint256) { return 9; }
     function burnMaxHold() public pure override returns (uint256) { return 9; }
+    function guardianPeriod() public pure override returns (uint256) { return 45; }
 }

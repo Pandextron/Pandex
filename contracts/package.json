@@ -7,7 +7,7 @@
     "test": "test"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/launchpad.test.mjs test/migrator.test.mjs test/rewards.test.mjs test/v3.test.mjs",
+    "test": "node --test --test-concurrency=1 test/launchpad.test.mjs test/migrator.test.mjs test/rewards.test.mjs test/v3.test.mjs test/guardian.test.mjs",
     "compile": "node -e \"import('./scripts/lib.mjs').then(m=>{m.compile();console.log('compiled')})\""
   },
   "keywords": [],

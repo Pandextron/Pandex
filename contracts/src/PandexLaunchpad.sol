@@ -31,6 +31,7 @@ interface IRewardToken {
 /// @dev Security model:
 ///      - No admin function can move user funds, change a live curve, or stop trading.
 ///      - Owner powers: pause NEW launches only; set the migrator ONCE; transfer ownership.
+///      - Guardian (beta brake, expires automatically): pause trading/launches/graduation/burns. No fund access.
 ///      - Fees are pull/distribute based, TRX transfers happen after state updates, all mutating
 ///        entry points are nonReentrant.
 ///      Creator fee routing: up to 3 recipient wallets plus an optional buyback-and-burn share and an optional
@@ -107,6 +108,13 @@ contract PandexLaunchpad {
     address public owner;
     address public migrator; // settable once
     bool public creationPaused;
+
+    /// @notice Beta safety brake. The guardian (a multisig) can pause trading, launches, graduation and burns
+    ///         during an incident. It can never move funds. All guardian power ends for good at guardianExpiry
+    ///         (any pause is lifted automatically then) or earlier via renounceGuardian().
+    address public guardian;
+    uint256 public immutable guardianExpiry;
+    bool public tradingPaused;
     uint256 private _lock = 1;
 
     // ---------------------------------------------------------------- events
@@ -139,6 +147,8 @@ contract PandexLaunchpad {
     event ProtocolFeesClaimed(uint256 amount);
     event MigratorSet(address migrator);
     event CreationPaused(bool paused);
+    event GuardianSet(address guardian);
+    event TradingPaused(bool paused);
     event OwnershipTransferred(address indexed from, address indexed to);
 
     // ---------------------------------------------------------------- modifiers
@@ -158,6 +168,11 @@ contract PandexLaunchpad {
     modifier onlyFeeAdmin(address token) {
         require(msg.sender == feeAdmin[token] && msg.sender != address(0), "fee admin");
         lastActive[token] = uint64(block.timestamp);
+        _;
+    }
+
+    modifier whenNotPaused() {
+        require(!isTradingPaused(), "trading paused");
         _;
     }
 
@@ -190,7 +205,10 @@ contract PandexLaunchpad {
         rewardTokenFactory = IRewardTokenFactory(rewardTokenFactory_);
         rewardsVault = IPandexRewards(rewardsVault_);
         owner = msg.sender;
+        guardian = msg.sender;
+        guardianExpiry = block.timestamp + guardianPeriod();
         emit OwnershipTransferred(address(0), msg.sender);
+        emit GuardianSet(msg.sender);
     }
 
     // ---------------------------------------------------------------- launch
@@ -214,7 +232,7 @@ contract PandexLaunchpad {
         uint256 minHolderBalance,
         uint256 minTokensOut,
         uint256 deadline
-    ) external payable nonReentrant beforeDeadline(deadline) returns (address token, uint256 bought) {
+    ) external payable nonReentrant whenNotPaused beforeDeadline(deadline) returns (address token, uint256 bought) {
         require(!creationPaused, "paused");
         require(msg.value >= createFee, "create fee");
         FeeConfig memory fc = _validateFeeConfig(recipients, recipientBps, burnBps, holderBps);
@@ -238,6 +256,7 @@ contract PandexLaunchpad {
         external
         payable
         nonReentrant
+        whenNotPaused
         beforeDeadline(deadline)
         returns (uint256 tokensOut)
     {
@@ -251,6 +270,7 @@ contract PandexLaunchpad {
         external
         payable
         nonReentrant
+        whenNotPaused
         beforeDeadline(deadline)
         returns (uint256 tokensOut)
     {
@@ -264,6 +284,7 @@ contract PandexLaunchpad {
     function sell(address token, uint256 tokenAmount, uint256 minTrxOut, uint256 deadline)
         external
         nonReentrant
+        whenNotPaused
         beforeDeadline(deadline)
         returns (uint256 trxOut)
     {
@@ -294,7 +315,7 @@ contract PandexLaunchpad {
     // ---------------------------------------------------------------- graduation
     /// @notice Anyone can graduate a completed curve. Sends raised TRX (minus migration fee) and the reserved
     ///         tokens to the migrator. The burn vault stays and is spent buying back on the DEX afterwards.
-    function graduate(address token) external nonReentrant returns (address pool) {
+    function graduate(address token) external nonReentrant whenNotPaused returns (address pool) {
         Curve storage c = curves[token];
         require(c.complete && !c.migrated, "not ready");
         address m = migrator;
@@ -320,7 +341,7 @@ contract PandexLaunchpad {
     /// @notice Anyone can distribute a token's creator fees according to its fee config.
     ///         Holder share -> rewards; burn share -> burn vault (fired now unless the admin holds burns);
     ///         wallet share -> recipients, or to holders + burn while the fee admin is inactive.
-    function distributeCreatorFees(address token) external nonReentrant {
+    function distributeCreatorFees(address token) external nonReentrant whenNotPaused {
         Curve storage c = curves[token];
         require(c.creator != address(0), "unknown token");
         _applyDueConfig(token);
@@ -372,7 +393,7 @@ contract PandexLaunchpad {
     // ---------------------------------------------------------------- burn vault
     /// @notice Fee admin fires (part of) the burn vault now: buys on the curve, or on the DEX after graduation
     ///         (each DEX buyback moves the price at most ~3%; what is not spent stays in the vault).
-    function burnNow(address token, uint256 amount) external nonReentrant onlyFeeAdmin(token) {
+    function burnNow(address token, uint256 amount) external nonReentrant whenNotPaused onlyFeeAdmin(token) {
         uint256 v = burnReserve[token];
         if (amount == 0 || amount > v) amount = v;
         require(amount > 0, "vault empty");
@@ -381,7 +402,7 @@ contract PandexLaunchpad {
 
     /// @notice Anyone can fire the burn vault when burns are automatic, the fee admin is inactive or renounced,
     ///         or the vault has been held for BURN_MAX_HOLD.
-    function burnPending(address token) external nonReentrant {
+    function burnPending(address token) external nonReentrant whenNotPaused {
         uint256 v = burnReserve[token];
         require(v > 0, "vault empty");
         require(
@@ -577,6 +598,39 @@ contract PandexLaunchpad {
         require(migrator == address(0) && m != address(0), "migrator locked");
         migrator = m;
         emit MigratorSet(m);
+    }
+
+    // ---------------------------------------------------------------- guardian (beta only)
+    function guardianPeriod() public view virtual returns (uint256) { return 90 days; }
+
+    function isTradingPaused() public view returns (bool) {
+        return tradingPaused && block.timestamp < guardianExpiry;
+    }
+
+    function setTradingPaused(bool p) external {
+        require(msg.sender == guardian && guardian != address(0), "guardian");
+        require(block.timestamp < guardianExpiry, "guardian expired");
+        tradingPaused = p;
+        emit TradingPaused(p);
+    }
+
+    /// @notice Hand the brake to a multisig (only while it is still active).
+    function setGuardian(address g) external onlyOwner {
+        require(guardian != address(0) && block.timestamp < guardianExpiry, "guardian gone");
+        require(g != address(0), "use renounce");
+        guardian = g;
+        emit GuardianSet(g);
+    }
+
+    /// @notice End all guardian power early (e.g. after an audit). Lifts any pause. Irreversible.
+    function renounceGuardian() external {
+        require(msg.sender == guardian || msg.sender == owner, "guardian");
+        guardian = address(0);
+        if (tradingPaused) {
+            tradingPaused = false;
+            emit TradingPaused(false);
+        }
+        emit GuardianSet(address(0));
     }
 
     function setCreationPaused(bool p) external onlyOwner {
