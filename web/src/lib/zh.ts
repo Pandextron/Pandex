@@ -416,4 +416,9 @@ export const ZH: Record<string, string> = {
   "Converts the holder-rewards share into USDT or SUN for tokens that pay rewards in those, and sets the automatic payout terms (fee capped at 10%).": "为以 USDT 或 SUN 发放奖励的代币，把持有者奖励份额兑换成相应币种，并设置自动发放条款（费用上限 10%）。",
   "Pay with USDT": "用 USDT 支付",
   "Swaps USDT to TRX on SunSwap and buys a token for you in one transaction. Holds nothing between transactions.": "在一笔交易中通过 SunSwap 把 USDT 兑换成 TRX 并为你买入代币。交易之间不持有任何资产。",
+  "Native": "原生代币",
+  "Stablecoins": "稳定币",
+  "SUN ecosystem": "SUN 生态",
+  "Memecoins": "Meme 币",
+  "Other": "其他",
 };

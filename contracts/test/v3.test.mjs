@@ -66,7 +66,7 @@ before(async () => {
   await send(owner, w, 'approve', [helper, (2n ** 255n).toString()]);
   await send(owner, await owner.contract(A.V3LiquidityHelper.abi, helper), 'addFullRange', [poolAddr, (50_000_000_000n).toString()]);
 
-  vaultAddr = (await deploy(owner, A.PandexRewards, [factoryAddr, wtrxAddr, addr(owner)])).address;
+  vaultAddr = (await deploy(owner, A.PandexRewards, [factoryAddr, ZERO, wtrxAddr, addr(owner)])).address;
   const rfac = (await deploy(owner, A.PandexRewardTokenFactory, [])).address;
   // Small curve (1,000 TRX virtual) so a test can fill it.
   padAddr = (await deploy(owner, A.TestLaunchpad, [treasury, (1_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (10n * SUN).toString(), rfac, vaultAddr], { userFeePercentage: 1 })).address;

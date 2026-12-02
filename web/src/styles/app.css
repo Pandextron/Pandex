@@ -300,3 +300,12 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .docs-sec p, .docs-sec li { color: var(--muted); font-size: 15px; line-height: 1.65; }
 .docs-sec ol { padding-left: 20px; margin: 0 0 10px; }
 .share-row { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ---- reward token picker */
+.tok-picker { display: grid; gap: 10px; }
+.tok-group small { display: block; color: var(--muted); font: 600 10px var(--font-display); letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 6px; }
+.tok-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.tok-opt { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--text); cursor: pointer; font: 600 13px var(--font-mono); }
+.tok-opt:hover { border-color: var(--muted); }
+.tok-opt.on { border-color: var(--red); background: var(--red-wash); }
+.tok-badge { display: inline-grid; place-items: center; border-radius: 50%; background: var(--red-deep); color: #fff; font-weight: 700; flex: none; }

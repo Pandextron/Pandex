@@ -164,19 +164,27 @@ export class Keeper {
     }
   }
 
-  /** 95% of the spot-price output from the reward token's WTRX pool (protects conversions from sandwiching). */
+  /** 95% of the vault's spot quote for the reward token's route (V2 pair or V3 pool); protects conversions from sandwiching. */
   private async minOutFor(vault: string, rewardToken: string, trxIn: bigint): Promise<bigint> {
+    const hex = await this.read(vault, 'quote(address,uint256)', [{ type: 'address', value: rewardToken }, { type: 'uint256', value: trxIn.toString() }]).catch(() => '');
+    let out = BigInt('0x' + (hex || '0'));
+    if (out === 0n) out = await this.v3SpotOut(vault, rewardToken, trxIn); // older vaults (V3 only, no quote())
+    if (out === 0n) throw new Error('no quote for ' + rewardToken);
+    return (out * 95n) / 100n;
+  }
+
+  /** Spot output from the reward token's V3 pool (for vaults deployed before quote() existed). */
+  private async v3SpotOut(vault: string, rewardToken: string, trxIn: bigint): Promise<bigint> {
     const factory = TronWeb.address.fromHex('41' + (await this.read(vault, 'factory()')).slice(-40));
     const wtrx = TronWeb.address.fromHex('41' + (await this.read(vault, 'wtrx()')).slice(-40));
-    const fee = Number(BigInt('0x' + (await this.read(vault, 'rewardPoolFee(address)', [{ type: 'address', value: rewardToken }]))));
+    const fee = Number(BigInt('0x' + ((await this.read(vault, 'rewardPoolFee(address)', [{ type: 'address', value: rewardToken }])) || '0')));
+    if (!fee) return 0n;
     const pool = TronWeb.address.fromHex('41' + (await this.read(factory, 'getPool(address,address,uint24)', [{ type: 'address', value: rewardToken }, { type: 'address', value: wtrx }, { type: 'uint24', value: fee }])).slice(-40));
     const c = this.tw.contract(POOL_ABI as never, pool);
     const s0 = await c.slot0().call();
     const sqrtP = BigInt(String(s0[0] ?? s0.sqrtPriceX96));
     const t0 = TronWeb.address.fromHex(String(await c.token0().call()));
     const Q192 = 2n ** 192n;
-    // price = token1 per token0 = sqrtP^2 / 2^192
-    const out = t0 === wtrx ? (trxIn * sqrtP * sqrtP) / Q192 : (trxIn * Q192) / (sqrtP * sqrtP);
-    return (out * 95n) / 100n;
+    return t0 === wtrx ? (trxIn * sqrtP * sqrtP) / Q192 : (trxIn * Q192) / (sqrtP * sqrtP);
   }
 }

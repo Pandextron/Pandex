@@ -49,7 +49,7 @@ export interface Token {
   };
 }
 
-export interface RewardTokenInfo { symbol: string; address: string; decimals: number }
+export interface RewardTokenInfo { symbol: string; address: string; decimals: number; name?: string; logo?: string; group?: string }
 
 export interface Trade {
   txId: string;

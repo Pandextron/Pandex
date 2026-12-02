@@ -44,7 +44,7 @@ async function connect(page, url) {
   await c.getByPlaceholder('Red Panda').fill('Reward Panda');
   await c.getByPlaceholder('RPANDA').fill('DIVP');
   await c.getByLabel('Holder rewards share').fill('50');
-  await c.locator('select').selectOption({ label: 'TUSD' });
+  await c.getByRole('radio', { name: 'TUSD' }).click();
   await c.locator('input[inputmode=numeric]').fill('1000');
   await c.getByText('I will not describe holder rewards').click(); // creator pledge
   await c.getByRole('button', { name: /Launch for/ }).click();

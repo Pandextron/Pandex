@@ -9,7 +9,7 @@ const V3F = require('@uniswap/v3-core/artifacts/contracts/UniswapV3Factory.sol/U
 const NODE = process.env.TRON_NODE || 'http://127.0.0.1:9090';
 const SUN = 1_000_000n;
 const E18 = 10n ** 18n;
-const ZERO = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb';
+const ZERO = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'; // also passed as 'no V2 factory'
 const deadline = () => Math.floor(Date.now() / 1000) + 600;
 const big = (v) => BigInt(v.toString());
 const MIN_HOLD = 1_000_000n * E18; // 1M tokens to qualify
@@ -62,7 +62,7 @@ before(async () => {
   await send(owner, w, 'approve', [helper, (2n ** 255n).toString()]);
   await send(owner, await owner.contract(A.V3LiquidityHelper.abi, helper), 'addFullRange', [poolAddr, (50_000_000_000n).toString()]);
 
-  vaultAddr = (await deploy(owner, A.PandexRewards, [factoryAddr, wtrxAddr, owner.defaultAddress.base58])).address;
+  vaultAddr = (await deploy(owner, A.PandexRewards, [factoryAddr, ZERO, wtrxAddr, owner.defaultAddress.base58])).address;
   const rfac = (await deploy(owner, A.PandexRewardTokenFactory, [])).address;
   padAddr = (await deploy(owner, A.PandexLaunchpad, [treasury, (1_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (10n * SUN).toString(), rfac, vaultAddr], { userFeePercentage: 1 })).address;
   migAddr = (await deploy(owner, A.PandexV3Migrator, [padAddr, factoryAddr, wtrxAddr, treasury])).address;
@@ -141,6 +141,51 @@ test('token rewards (TUSD): fees are converted through the V3 pool and claimed i
   const tusd = await bob.contract(A.TestToken.abi, tusdAddr);
   await send(bob, t, 'claim', []);
   assert.equal(big(await tusd.balanceOf(bob.defaultAddress.base58).call()), claim, 'paid in TUSD');
+});
+
+test('V2 route: rewards in a memecoin whose liquidity is on a SunSwap V2 pair', async () => {
+  // A Uniswap V2 factory stands in for SunSwap V2 (same contracts) and a second vault is wired to it.
+  const V2F = require('@uniswap/v2-core/build/UniswapV2Factory.json');
+  const V2P = require('@uniswap/v2-core/build/UniswapV2Pair.json');
+  const v2f = (await deploy(owner, { abi: V2F.abi, bytecode: V2F.bytecode.replace(/^0x/, '') }, [owner.defaultAddress.base58])).address;
+  const meme = (await deploy(owner, A.TestToken, [])).address; // stands in for e.g. SUNDOG
+  const f = await owner.contract(V2F.abi, v2f);
+  await send(owner, f, 'createPair', [meme, wtrxAddr]);
+  const pairAddr = owner.address.fromHex(await f.getPair(meme, wtrxAddr).call());
+  const m = await owner.contract(A.TestToken.abi, meme);
+  const w = await owner.contract(A.WTRX9.abi, wtrxAddr);
+  await send(owner, m, 'mint', [pairAddr, (3_000_000n * SUN).toString()]);    // 3M MEME
+  await send(owner, w, 'deposit', [], { callValue: Number(100_000n * SUN) });
+  await send(owner, w, 'transfer', [pairAddr, (100_000n * SUN).toString()]); // 100k TRX  -> 30 MEME per TRX
+  await send(owner, await owner.contract(V2P.abi, pairAddr), 'mint', [owner.defaultAddress.base58]);
+
+  const vault2 = (await deploy(owner, A.PandexRewards, [factoryAddr, v2f, wtrxAddr, owner.defaultAddress.base58])).address;
+  const rfac2 = (await deploy(owner, A.PandexRewardTokenFactory, [])).address;
+  const pad2 = (await deploy(owner, A.PandexLaunchpad, [treasury, (1_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (10n * SUN).toString(), rfac2, vault2], { userFeePercentage: 1 })).address;
+  const v = await owner.contract(A.PandexRewards.abi, vault2);
+  await send(owner, v, 'setLaunchpad', [pad2]);
+  await assert.rejects(send(owner, v, 'allowRewardTokenV2', [tusdAddr]), /no pair|REVERT/, 'needs an existing V2 pair');
+  await send(owner, v, 'allowRewardTokenV2', [meme]);
+  assert.equal(await v.isAllowed(meme).call(), true);
+  assert.equal(Number(await v.rewardPoolFee(meme).call()), 0, 'not a V3 route');
+
+  const p2 = await alice.contract(A.PandexLaunchpad.abi, pad2);
+  const r = await send(alice, p2, 'createToken', ['Meme Panda', 'MEMEP', '0x' + '99'.repeat(32), [], [], 0, 5000, meme, (1_000n * E18).toString(), 0, deadline()], { callValue: Number(20n * SUN) });
+  const token = createdToken(alice, r);
+  await send(bob, await bob.contract(A.PandexLaunchpad.abi, pad2), 'buy', [token, 0, deadline()], { callValue: Number(800n * SUN) });
+  await send(bob, await bob.contract(A.PandexLaunchpad.abi, pad2), 'distributeCreatorFees', [token]);
+  const potTrx = big(await v.pot(token).call());
+  assert.ok(potTrx > 0n);
+  const q = big(await v.quote(meme, potTrx.toString()).call());
+  const spot = potTrx * 30n;
+  assert.ok(q > (spot * 99n) / 100n && q < spot, `quote ${q} vs spot ${spot} (0.3% fee + tiny impact)`);
+  const c = await send(owner, v, 'convert', [token, ((q * 95n) / 100n).toString()]);
+  energy.push(['convert TRX->MEME via V2 pair', c.receipt.energy_usage_total]);
+  const t = await rtok(bob, token);
+  const claim = big(await t.claimable(bob.defaultAddress.base58).call());
+  assert.ok(claim > (q * 99n) / 100n && claim <= q, `claimable ${claim} ~ quote ${q}`);
+  await send(bob, t, 'claim', []);
+  assert.equal(big(await (await owner.contract(A.TestToken.abi, meme)).balanceOf(bob.defaultAddress.base58).call()), claim, 'paid in MEME');
 });
 
 test('invalid reward settings are rejected', async () => {

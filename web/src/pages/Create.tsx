@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import { useQuery } from '../lib/hooks';
 import { useSession } from '../wallet/session';
 import { FeeSplit, splitParts } from '../components/FeeSplit';
+import { TokenPicker } from '../components/TokenPicker';
 import { useLaunchpad, validateFeeRouting, type FeeRouting } from '../wallet/launchpad';
 import { Panel } from '../components/ui';
 import { tronscan } from '../lib/format';
@@ -245,11 +246,9 @@ export function Create() {
         </div>
         {holderPct > 0 && (
           <div className="row" style={{ marginTop: 10, gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <div className="field" style={{ marginBottom: 0, minWidth: 160 }}>
+            <div className="field" style={{ marginBottom: 0, flexBasis: '100%' }}>
               <label>{t('Paid in')}</label>
-              <select className="input" value={rewardToken} onChange={(e) => setRewardToken(e.target.value)}>
-                {rewardTokens.map((rt) => <option key={rt.address} value={rt.address}>{rt.symbol}</option>)}
-              </select>
+              <TokenPicker tokens={rewardTokens} value={rewardToken} onChange={setRewardToken} />
             </div>
             <div className="field" style={{ marginBottom: 0, flex: 1, minWidth: 200 }}>
               <label>{t('Minimum holding to earn (tokens)')}</label>

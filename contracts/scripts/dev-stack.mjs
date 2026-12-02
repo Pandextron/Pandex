@@ -20,7 +20,7 @@ const V3F = require('@uniswap/v3-core/artifacts/contracts/UniswapV3Factory.sol/U
 
 const factory = await deploy(owner, { abi: V3F.abi, bytecode: V3F.bytecode.replace(/^0x/, '') }, []);
 const wtrx = await deploy(owner, A.WTRX9, []);
-const vault = await deploy(owner, A.PandexRewards, [factory.address, wtrx.address, owner.defaultAddress.base58]);
+const vault = await deploy(owner, A.PandexRewards, [factory.address, 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', wtrx.address, owner.defaultAddress.base58]);
 const rfac = await deploy(owner, A.PandexRewardTokenFactory, []);
 const pad = await deploy(owner, A.PandexLaunchpad, [treasury, (35_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (300n * SUN).toString(), rfac.address, vault.address], { userFeePercentage: 1 });
 await send(owner, await owner.contract(A.PandexRewards.abi, vault.address), 'setLaunchpad', [pad.address]);

@@ -32,6 +32,8 @@ const schema = z.object({
   TRX_USD: z.coerce.number().positive().default(0.2995),
   /** Reward tokens offered in the create form (must also be allowlisted in PandexRewards): SYMBOL:address:decimals,... */
   REWARD_TOKENS: z.string().default(''),
+  /** JSON list of reward tokens with names/logos/groups (e.g. ./reward-tokens.mainnet.json); merged with REWARD_TOKENS. */
+  REWARD_TOKENS_FILE: z.string().optional(),
   // ---- keeper (optional): a hot key that can only trigger distributions, conversions and pool pre-creation
   KEEPER_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
   MIGRATOR_ADDRESS: z.string().optional(),

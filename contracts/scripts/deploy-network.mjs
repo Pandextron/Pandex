@@ -17,6 +17,7 @@ const NETWORKS = {
   nile: {
     node: 'https://nile.trongrid.io',
     v3Factory: 'TUTGcsGDRScK1gsDPMELV2QZxeESWb1Gac', // SunSwap V3 factory (Nile)
+    v2Factory: process.env.V2_FACTORY || null, // SunSwap V2 factory on Nile (set V2_FACTORY to enable V2 reward routes)
     wtrx: 'TYsbWxNnyTgsZaTFaue9hqpxkU3Fkco94a', // WTRX used by SunSwap on Nile
     virtualTrx: 500n, // TRX; curve fills with ~1.5k TRX on testnet
     createFee: 20n,
@@ -30,9 +31,19 @@ const NETWORKS = {
   mainnet: {
     node: 'https://api.trongrid.io',
     v3Factory: 'TThJt8zaJzJMhCEScH7zWKnp5buVZqys9x', // SunSwap V3 factory (mainnet)
+    v2Factory: 'TKWJdrQkqHisa1X8HUdHEfREvTzw4pMAaY', // SunSwap V2 factory (mainnet): most memecoin liquidity
     wtrx: 'TNUC9Qb1rRpS5CbWLmNMxXBjyFoydXjWFR', // WTRX (mainnet)
     virtualTrx: null, createFee: null, migrationFee: null, // must be given explicitly
-    rewardTokens: [['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 500]], // USDT/WTRX (fee tier to confirm before mainnet)
+    // Reward tokens checked 2026-12-02 (TRX side of the main pool): USDT V3 0.05% ~$45M; via SunSwap V2: HTX ~$31M,
+    // SUN ~$7.2M, JST ~$3.9M, BTT ~$300k, SUNDOG ~$125k. Too thin then: NFT, WIN, USDD (re-check before deploy).
+    rewardTokens: [['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 500]],
+    rewardTokensV2: [
+      'TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6', // HTX
+      'TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', // SUN
+      'TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', // JST
+      'TAFjULxiVgT4qWk6UZwjqwZXTSaGaqnVp4', // BTT
+      'TXL6rJbvmjD46zeN1JssfgxvSo99qC8MRT', // SUNDOG
+    ],
     zapRoutes: [['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 500]],
     payoutTerms: [], // set explicitly before mainnet
   },
@@ -58,7 +69,7 @@ const tw = tronWeb(process.env.TRON_NODE || net.node, key);
 console.log('deployer', tw.defaultAddress.base58, 'balance', Number(await tw.trx.getBalance(tw.defaultAddress.base58)) / 1e6, 'TRX');
 const A = compile();
 const keeper = process.env.KEEPER || tw.defaultAddress.base58; // hot key that may only distribute/convert
-const vault = await deploy(tw, A.PandexRewards, [net.v3Factory, net.wtrx, keeper], { userFeePercentage: 100 });
+const vault = await deploy(tw, A.PandexRewards, [net.v3Factory, net.v2Factory || 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', net.wtrx, keeper], { userFeePercentage: 100 });
 console.log('rewards vault', vault.address);
 // The reward-token factory has no owner or launchpad binding (the caller becomes each token's launchpad),
 // so a previous deployment can be reused: REUSE_RFAC=T...
@@ -66,6 +77,10 @@ const rfac = process.env.REUSE_RFAC ? { address: process.env.REUSE_RFAC } : awai
 console.log('reward token factory', rfac.address);
 const pad = await deploy(tw, A.PandexLaunchpad, [treasury, virtualTrx.toString(), virtualToken.toString(), 100, 50, createFee.toString(), migrationFee.toString(), rfac.address, vault.address], { userFeePercentage: 100 });
 await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'setLaunchpad', [pad.address]);
+for (const rt of net.rewardTokensV2 ?? []) {
+  try { await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'allowRewardTokenV2', [rt]); console.log('allowed V2 reward token', rt); }
+  catch (e) { console.log('skip V2 reward token', rt, e.message); }
+}
 for (const [rt, fee] of net.rewardTokens ?? []) {
   try { await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'allowRewardToken', [rt, fee]); console.log('allowed reward token', rt, fee); }
   catch (e) { console.log('skip reward token', rt, e.message); }

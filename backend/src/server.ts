@@ -100,12 +100,15 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
   registerShare(app, db, config);
   registerStats(app, db, { launchpad: config.LAUNCHPAD_ADDRESS, trxUsd: config.TRX_USD, createFeeSun: params?.createFeeSun ?? 0, migrationFeeSun: params?.migrationFeeSun ?? 0 });
 
-  const rewardTokens = [{ symbol: 'TRX', address: 'TRX', decimals: 6 }].concat(
-    config.REWARD_TOKENS.split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
-      const [symbol, address, decimals] = x.split(':');
-      return { symbol, address, decimals: Number(decimals ?? 6) };
-    }),
-  );
+  type RewardTokenInfo = { symbol: string; address: string; decimals: number; name?: string; logo?: string; group?: string };
+  const fromFile: RewardTokenInfo[] = config.REWARD_TOKENS_FILE ? JSON.parse(fs.readFileSync(config.REWARD_TOKENS_FILE, 'utf8')) : [];
+  const fromEnv: RewardTokenInfo[] = config.REWARD_TOKENS.split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
+    const [symbol, address, decimals] = x.split(':');
+    const group = /^(USDT|USDD|USDC|TUSD)$/.test(symbol) ? 'Stablecoins' : /^(SUN|JST|BTT|WIN|HTX|NFT)$/.test(symbol) ? 'SUN ecosystem' : 'Memecoins';
+    return { symbol, address, decimals: Number(decimals ?? 6), group };
+  });
+  const rewardTokens: RewardTokenInfo[] = [{ symbol: 'TRX', address: 'TRX', decimals: 6, name: 'TRON', group: 'Native' }];
+  for (const t of [...fromFile, ...fromEnv]) if (!rewardTokens.some((x) => x.address === t.address)) rewardTokens.push(t);
   const rewardSymbol = (addr: unknown) => rewardTokens.find((t) => t.address === addr) ?? (addr ? { symbol: '?', address: String(addr), decimals: 6 } : null);
 
   app.get('/config', async () => ({
