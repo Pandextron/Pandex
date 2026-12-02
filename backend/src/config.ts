@@ -34,6 +34,8 @@ const schema = z.object({
   REWARD_TOKENS: z.string().default(''),
   /** JSON list of reward tokens with names/logos/groups (e.g. ./reward-tokens.mainnet.json); merged with REWARD_TOKENS. */
   REWARD_TOKENS_FILE: z.string().optional(),
+  /** Quote tokens new launches may pair with ("SYM:addr:dec,..."); entries with "pair": true in REWARD_TOKENS_FILE count too. */
+  PAIR_TOKENS: z.string().default(''),
   // ---- keeper (optional): a hot key that can only trigger distributions, conversions and pool pre-creation
   KEEPER_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
   MIGRATOR_ADDRESS: z.string().optional(),

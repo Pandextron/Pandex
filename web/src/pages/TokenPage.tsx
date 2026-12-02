@@ -3,8 +3,9 @@ import { Link, useParams } from 'react-router-dom';
 import { api, type Token } from '../lib/api';
 import { config } from '../config';
 import { useLiveFeed, useQuery } from '../lib/hooks';
-import { ago, pct, short, tinyPrice, tokens, trx, usd } from '../lib/format';
+import { ago, assetAmount, pct, short, tinyPrice, tokens, trx, usd } from '../lib/format';
 import { FeePanel } from '../components/FeePanel';
+import { TokenLogo } from '../components/TokenPicker';
 import { PriceChart, type ChartMode, type ChartUnit } from '../components/Chart';
 import { TradePanel } from '../components/TradePanel';
 import { Copy, Empty, Panel, Progress, TokenImage } from '../components/ui';
@@ -33,7 +34,8 @@ export function TokenPage() {
   const tk = tok.data && 'address' in tok.data ? tok.data : null;
   if (!tk) return <div className="shell"><div className="facet" style={{ height: 300, marginTop: 20, opacity: 0.4 }} /></div>;
   const links = tk.metadata?.links;
-  const raised = Number(tk.realTrx ?? 0) / 1e6;
+  const pairTok = tk.quote ?? null;
+  const raised = Number(tk.realTrx ?? 0) / 10 ** (pairTok?.decimals ?? 6);
 
   return (
     <div className="shell">
@@ -45,6 +47,7 @@ export function TokenPage() {
               <div className="row" style={{ flexWrap: 'wrap' }}>
                 <h1>{tk.name}</h1>
                 <span className="mono" style={{ color: 'var(--red-hot)', fontSize: 16 }}>${tk.symbol}</span>
+                {pairTok && <span className="chip pair-chip" title={t('Price, fees and rewards in {s}', { s: pairTok.symbol })}><TokenLogo tok={pairTok} size={14} /> {t('Paired with {s}', { s: pairTok.symbol })}</span>}
                 {tk.migrated && <span className="chip chip-red">{t('GRADUATED · LP LOCKED')}</span>}
                 {tk.admin && !tk.admin.feeAdmin && <span className="chip" title={t('Where fees go can never change')}>🔒 {t('FEES LOCKED')}</span>}
                 {tk.admin?.feeAdmin && <span className="chip" title={t('The fee manager can change wallets, but the burn + holder share can never be lowered')}>🛡 {t("COMMUNITY SHARE CAN'T DROP")}</span>}
@@ -98,13 +101,13 @@ export function TokenPage() {
             </div>
             {tab === 'trades' ? (
               <table className="list">
-                <thead><tr><th>{t('Account')}</th><th>{t('Type')}</th><th>TRX</th><th>${tk.symbol}</th><th>{t('Age')}</th></tr></thead>
+                <thead><tr><th>{t('Account')}</th><th>{t('Type')}</th><th>{pairTok ? pairTok.symbol : 'TRX'}</th><th>${tk.symbol}</th><th>{t('Age')}</th></tr></thead>
                 <tbody>
                   {(trades.data?.items ?? []).map((x) => (
                     <tr key={x.txId + x.ts} style={x.pending ? { opacity: 0.55 } : undefined} title={x.pending ? t('Confirming (final in ~1 min)') : undefined}>
                       <td>{x.trader === config.launchpad ? <span className="dim">{t('Pandex · creator fees')}</span> : <Link to={`/u/${x.trader}`}>{short(x.trader)}</Link>}</td>
                       <td className={x.isBuy ? 'up' : 'down'}>{x.trader === config.launchpad ? t('BUYBACK') + ' 🔥' : x.isBuy ? t('BUY') : t('SELL')}</td>
-                      <td>{trx(x.trx)}</td>
+                      <td>{pairTok && x.quoteAmount ? assetAmount(x.quoteAmount, pairTok.decimals) : trx(x.trx)}</td>
                       <td>{tokens(x.tokens)}</td>
                       <td className="dim">{ago(x.ts)}</td>
                     </tr>
@@ -133,8 +136,8 @@ export function TokenPage() {
           <TradePanel token={tk} onTraded={reloadAll} />
           <Panel title={t('Bonding curve')}>
             <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-              <span className="mono up" style={{ fontSize: 18 }}>{pct(tk.migrated ? 1 : tk.progress)}</span>
-              <span className="muted mono" style={{ fontSize: 12 }}>{t('{n} TRX in curve', { n: raised.toLocaleString('en-US', { maximumFractionDigits: 0 }) })}</span>
+              <span className="mono brand" style={{ fontSize: 18 }}>{pct(tk.migrated ? 1 : tk.progress)}</span>
+              <span className="muted mono" style={{ fontSize: 12 }}>{t('{n} {u} in curve', { n: raised.toLocaleString('en-US', { maximumFractionDigits: 0 }), u: pairTok?.symbol ?? 'TRX' })}</span>
             </div>
             <Progress value={tk.migrated ? 1 : tk.progress} done={tk.migrated} />
             <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>
@@ -205,7 +208,7 @@ function RewardsPanel({ token: tk, onClaimed }: { token: Token; onClaimed: () =>
       <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 12 }}><span className="muted">{t('Funded so far')}</span><span>{r.fundedTrx.toLocaleString('en-US', { maximumFractionDigits: 2 })} TRX</span></div>
       <div className="row" style={{ justifyContent: 'space-between', margin: '12px 0 8px' }}>
         <span className="muted" style={{ fontSize: 12 }}>{t('Your rewards')}</span>
-        <span className="mono up" style={{ fontSize: 18 }}>{claimable === null ? '—' : `${fmt(claimable)} ${sym}`}</span>
+        <span className="mono brand" style={{ fontSize: 18 }}>{claimable === null ? '—' : `${fmt(claimable)} ${sym}`}</span>
       </div>
       {claimable !== null && claimable > 0n && cost !== null && (
         <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 12, marginBottom: 8 }}>

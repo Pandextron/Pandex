@@ -6,10 +6,10 @@ import { api } from '../lib/api';
 import { useQuery } from '../lib/hooks';
 import { useSession } from '../wallet/session';
 import { FeeSplit, splitParts } from '../components/FeeSplit';
-import { TokenPicker } from '../components/TokenPicker';
+import { PairPicker, TokenLogo, TokenPicker } from '../components/TokenPicker';
 import { useLaunchpad, validateFeeRouting, type FeeRouting } from '../wallet/launchpad';
 import { Panel } from '../components/ui';
-import { tronscan } from '../lib/format';
+import { toRaw, tronscan } from '../lib/format';
 import { config } from '../config';
 import { t } from '../lib/i18n';
 
@@ -47,6 +47,11 @@ export function Create() {
   const [lockFees, setLockFees] = useState(false);
   // Older launchpads have no createTokenLocked: probe once (a supported call reverts with "create fee" at 0 TRX).
   const [canLock, setCanLock] = useState(false);
+  const [canPair, setCanPair] = useState(false);
+  const [pair, setPair] = useState('TRX');
+  const pairTokens = canPair ? appConfig.data?.pairTokens ?? [] : [];
+  const pairInfo = pairTokens.find((p) => p.address === pair) ?? null; // null = TRX
+  const unit = pairInfo?.symbol ?? 'TRX';
   useEffect(() => {
     const L = config.launchpad;
     if (!L) return;
@@ -62,6 +67,17 @@ export function Create() {
       .then((r) => r.json())
       .then((r: { constant_result?: string[] }) => setCanLock(/^08c379a0/.test(r.constant_result?.[0] ?? '')))
       .catch(() => setCanLock(false));
+    const pparam = lp.tw.utils.abi.encodeParams(
+      ['string', 'string', 'bytes32', 'address[]', 'uint16[]', 'uint16', 'uint16', 'uint256', 'address', 'uint256', 'uint256', 'uint256', 'bool'],
+      ['x', 'X', '0x' + '00'.repeat(32), [], [], 0, 0, 0, '0x0000000000000000000000000000000000000000', 0, 0, Math.floor(Date.now() / 1000) + 600, false],
+    ).slice(2);
+    fetch(config.tronNode + '/wallet/triggerconstantcontract', {
+      method: 'POST',
+      body: JSON.stringify({ owner_address: L, contract_address: L, function_selector: 'createTokenPaired(string,string,bytes32,address[],uint16[],uint16,uint16,uint256,address,uint256,uint256,uint256,bool)', parameter: pparam, visible: true }),
+    })
+      .then((r) => r.json())
+      .then((r: { constant_result?: string[] }) => setCanPair(/^08c379a0/.test(r.constant_result?.[0] ?? '')))
+      .catch(() => setCanPair(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [txid, setTxid] = useState<string | null>(null);
@@ -136,7 +152,9 @@ export function Create() {
 
       setStep('sign');
       setTxid(null);
-      const sentId = await lp.createToken(name.trim(), symbol.trim(), metadataHash, CREATE_FEE_TRX, Number(initialBuy) || 0, routing, lockFees && canLock);
+      const sentId = pairInfo
+        ? await lp.createTokenPaired(name.trim(), symbol.trim(), metadataHash, CREATE_FEE_TRX, pairInfo.address, toRaw(initialBuy, pairInfo.decimals), routing, lockFees && canLock)
+        : await lp.createToken(name.trim(), symbol.trim(), metadataHash, CREATE_FEE_TRX, Number(initialBuy) || 0, routing, lockFees && canLock);
       setTxid(sentId);
       setStep('confirm');
       const info = await lp.waitTx(sentId);
@@ -157,7 +175,9 @@ export function Create() {
 
   const busy = step !== 'idle' && step !== 'done';
   const stepLabel: Record<Step, string> = {
-    idle: t('Launch for {n} TRX', { n: CREATE_FEE_TRX + (Number(initialBuy) || 0) }),
+    idle: pairInfo && Number(initialBuy) > 0
+      ? t('Launch for {n} TRX + {q} {s}', { n: CREATE_FEE_TRX, q: initialBuy, s: unit })
+      : t('Launch for {n} TRX', { n: CREATE_FEE_TRX + (pairInfo ? 0 : Number(initialBuy) || 0) }),
     signin: t('Sign in with your wallet…'),
     upload: t('Uploading image & details…'),
     sign: t('Confirm the launch in your wallet…'),
@@ -168,7 +188,7 @@ export function Create() {
   return (
     <div className="shell" style={{ maxWidth: 920 }}>
       <h1 style={{ font: '700 32px var(--font-display)', letterSpacing: '0.04em', textTransform: 'uppercase', margin: '28px 0 4px' }}>
-        {t('Launch a')} <span className="up">{t('token')}</span>
+        {t('Launch a')} <span className="brand">{t('token')}</span>
       </h1>
       <p className="muted" style={{ marginTop: 0 }}>{t('Fair launch on a bonding curve. No presale, no team tokens. Graduates to SunSwap V3 with liquidity locked forever.')}</p>
 
@@ -205,6 +225,19 @@ export function Create() {
       </Panel>
 
       <div style={{ height: 16 }} />
+      {pairTokens.length > 0 && (
+        <>
+          <Panel title={t('Trading pair')} right={<span className="chip">{t('What your token trades against')}</span>}>
+            <PairPicker pairs={pairTokens} value={pair} onChange={(a) => { setPair(a); setInitialBuy(''); }} />
+            <p className="dim" style={{ fontSize: 12, margin: '10px 0 0' }}>
+              {pairInfo
+                ? t('Paired with {s}: price, trading fees, burns and holder rewards are all in {s}. Buyers can still pay with TRX: it is swapped to {s} automatically.', { s: unit })
+                : t('TRX is the default: no swap needed and the lowest network fees for traders.')}
+            </p>
+          </Panel>
+          <div style={{ height: 16 }} />
+        </>
+      )}
       <Panel title={t('Creator fees')} right={<span className="chip">{t('0.5% of every trade')}</span>}>
         <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>{t('Choose where your creator share goes: your wallet, a marketing or team wallet, buyback & burn, holders. You stay the fee manager: you can change it later (24-hour public delay), hand it to a new team, or lock it.')}</p>
         <FeeSplit parts={splitParts(
@@ -212,7 +245,7 @@ export function Create() {
             ? [{ address: address ?? '', bps: Math.max(0, 100 - burnPct - holderPct) * 100 }]
             : recipients.map((r) => ({ address: r.address, bps: Math.round((Number(r.pct) || 0) * 100) })),
           holderPct * 100, burnPct * 100,
-          { me: address, rewardSymbol: rewardTokens.find((x) => x.address === rewardToken)?.symbol, labels: Object.fromEntries(recipients.filter((r) => r.label).map((r) => [r.address, r.label!])) },
+          { me: address, rewardSymbol: pairInfo ? unit : rewardTokens.find((x) => x.address === rewardToken)?.symbol, labels: Object.fromEntries(recipients.filter((r) => r.label).map((r) => [r.address, r.label!])) },
         ).filter((p) => p.pct > 0 || p.kind === 'wallet')} />
         <div style={{ height: 14 }} />
         {recipients.length === 0 ? (
@@ -248,7 +281,9 @@ export function Create() {
           <div className="row" style={{ marginTop: 10, gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <div className="field" style={{ marginBottom: 0, flexBasis: '100%' }}>
               <label>{t('Paid in')}</label>
-              <TokenPicker tokens={rewardTokens} value={rewardToken} onChange={setRewardToken} />
+              {pairInfo
+                ? <div className="row" style={{ gap: 8, fontSize: 14 }}><TokenLogo tok={pairInfo} /> <b>{unit}</b> <span className="dim" style={{ fontSize: 12 }}>{t('Paired tokens pay holders in their pair token.')}</span></div>
+                : <TokenPicker tokens={rewardTokens} value={rewardToken} onChange={setRewardToken} />}
             </div>
             <div className="field" style={{ marginBottom: 0, flex: 1, minWidth: 200 }}>
               <label>{t('Minimum holding to earn (tokens)')}</label>
@@ -278,15 +313,18 @@ export function Create() {
       <Panel title={t('First buy (optional)')}>
         <div className="amount-box" style={{ maxWidth: 320 }}>
           <input inputMode="decimal" placeholder="0" value={initialBuy} onChange={(e) => setInitialBuy(e.target.value.replace(/[^0-9.]/g, ''))} />
-          <span>TRX</span>
+          <span>{unit}</span>
         </div>
-        <p className="dim" style={{ fontSize: 12, marginBottom: 0 }}>{t('Buying in the launch transaction means nobody can snipe ahead of you.')}</p>
+        <p className="dim" style={{ fontSize: 12, marginBottom: 0 }}>
+          {t('Buying in the launch transaction means nobody can snipe ahead of you.')}
+          {pairInfo ? ' ' + t('Paid in {s} from your wallet (approve once). You can also buy with TRX right after launch.', { s: unit }) : ''}
+        </p>
       </Panel>
 
       <div style={{ height: 16 }} />
       <div className="facet panel row" style={{ flexWrap: 'wrap' }}>
         <div className="mono" style={{ fontSize: 13 }}>
-          <div>{t('Launch fee')} <b>{CREATE_FEE_TRX} TRX</b>{Number(initialBuy) > 0 && <> + {t('first buy')} <b>{initialBuy} TRX</b></>}</div>
+          <div>{t('Launch fee')} <b>{CREATE_FEE_TRX} TRX</b>{Number(initialBuy) > 0 && <> + {t('first buy')} <b>{initialBuy} {unit}</b></>}</div>
           <div className="dim" style={{ fontSize: 11 }}>{t("Name and ticker can't be changed after launch.")}</div>
         </div>
         <div className="spacer" />
@@ -309,7 +347,7 @@ export function Create() {
               </div>
             );
           })}
-          {txid && <p style={{ fontSize: 12, marginBottom: 0 }}><a className="up" href={tronscan(`transaction/${txid}`)} target="_blank" rel="noreferrer noopener">{t('View transaction on Tronscan ↗')}</a></p>}
+          {txid && <p style={{ fontSize: 12, marginBottom: 0 }}><a className="brand" href={tronscan(`transaction/${txid}`)} target="_blank" rel="noreferrer noopener">{t('View transaction on Tronscan ↗')}</a></p>}
           {step === 'sign' && Date.now() - stepStarted > 20_000 && <p className="dim" style={{ fontSize: 12, marginBottom: 0 }}>{t('Waiting for your wallet. Check the TronLink pop-up (it can open behind the browser window).')}</p>}
         </div>
       )}

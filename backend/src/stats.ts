@@ -37,14 +37,14 @@ export function computeStats(db: DB, p: StatsParams, days: number) {
   const tradeDays = db.prepare(
     `SELECT CAST(ts / ${DAY} AS INTEGER) * ${DAY} AS day,
             SUM(CASE WHEN trader != ? THEN 1 ELSE 0 END) AS trades,
-            SUM(CASE WHEN trader != ? THEN CAST(trx_amount AS REAL) ELSE 0 END) / ${SUN} AS volume,
-            SUM(CASE WHEN trader = ? THEN CAST(trx_amount AS REAL) ELSE 0 END) / ${SUN} AS buyback,
+            SUM(CASE WHEN trader != ? THEN CAST(COALESCE(trx_equiv, trx_amount) AS REAL) ELSE 0 END) / ${SUN} AS volume,
+            SUM(CASE WHEN trader = ? THEN CAST(COALESCE(trx_equiv, trx_amount) AS REAL) ELSE 0 END) / ${SUN} AS buyback,
             COUNT(DISTINCT CASE WHEN trader != ? THEN trader END) AS traders,
-            SUM(CAST(fee AS REAL)) / ${SUN} AS fees
+            SUM(CAST(COALESCE(fee_equiv, fee) AS REAL)) / ${SUN} AS fees
      FROM trades WHERE ts >= ? GROUP BY day`,
   ).all(p.launchpad, p.launchpad, p.launchpad, p.launchpad, from) as { day: number; trades: number; volume: number; buyback: number; traders: number; fees: number }[];
   const launchDays = db.prepare(`SELECT CAST(created_at / ${DAY} AS INTEGER) * ${DAY} AS day, COUNT(*) AS c FROM tokens WHERE created_at >= ? GROUP BY day`).all(from) as { day: number; c: number }[];
-  const gradDays = db.prepare(`SELECT CAST(migrated_at / ${DAY} AS INTEGER) * ${DAY} AS day, COUNT(*) AS c FROM tokens WHERE migrated_at IS NOT NULL AND migrated_at >= ? GROUP BY day`).all(from) as { day: number; c: number }[];
+  const gradDays = db.prepare(`SELECT CAST(migrated_at / ${DAY} AS INTEGER) * ${DAY} AS day, COUNT(*) AS c, SUM(CASE WHEN quote IS NULL THEN 1 ELSE 0 END) AS trxCurves FROM tokens WHERE migrated_at IS NOT NULL AND migrated_at >= ? GROUP BY day`).all(from) as { day: number; c: number; trxCurves: number }[];
 
   const byDay = new Map<number, DayRow>();
   const row = (day: number) => {
@@ -58,7 +58,7 @@ export function computeStats(db: DB, p: StatsParams, days: number) {
     r.protocolFeesTrx += d.fees / 2; r.creatorFeesTrx += d.fees / 2;
   }
   for (const d of launchDays) { const r = row(d.day); r.launches = d.c; r.protocolFeesTrx += (d.c * p.createFeeSun) / SUN; }
-  for (const d of gradDays) { const r = row(d.day); r.graduations = d.c; r.protocolFeesTrx += (d.c * p.migrationFeeSun) / SUN; }
+  for (const d of gradDays) { const r = row(d.day); r.graduations = d.c; r.protocolFeesTrx += (d.trxCurves * p.migrationFeeSun) / SUN; }
 
   // Continuous series (empty days included) from the first day with data.
   const keys = [...byDay.keys()].sort((a, b) => a - b);
@@ -70,7 +70,7 @@ export function computeStats(db: DB, p: StatsParams, days: number) {
 
   const tokens = n('SELECT COUNT(*) AS v FROM tokens');
   const graduated = n('SELECT COUNT(*) AS v FROM tokens WHERE migrated = 1');
-  const tradeFeesTrx = n('SELECT SUM(CAST(fee AS REAL)) AS v FROM trades') / SUN;
+  const tradeFeesTrx = n('SELECT SUM(CAST(COALESCE(fee_equiv, fee) AS REAL)) AS v FROM trades') / SUN;
   const sinceTs = (ms: number) => n('SELECT COUNT(DISTINCT trader) AS v FROM trades WHERE trader != ? AND ts >= ?', p.launchpad, now - ms);
   const totals = {
     tokens,
@@ -79,8 +79,8 @@ export function computeStats(db: DB, p: StatsParams, days: number) {
     avgHoursToGraduate: n('SELECT AVG(migrated_at - created_at) AS v FROM tokens WHERE migrated_at IS NOT NULL') / 3_600_000 || null,
     creators: n('SELECT COUNT(DISTINCT creator) AS v FROM tokens'),
     trades: n('SELECT COUNT(*) AS v FROM trades WHERE trader != ?', p.launchpad),
-    volumeTrx: n('SELECT SUM(CAST(trx_amount AS REAL)) AS v FROM trades WHERE trader != ?', p.launchpad) / SUN,
-    buybackTrx: n('SELECT SUM(CAST(trx_amount AS REAL)) AS v FROM trades WHERE trader = ?', p.launchpad) / SUN,
+    volumeTrx: n('SELECT SUM(CAST(COALESCE(trx_equiv, trx_amount) AS REAL)) AS v FROM trades WHERE trader != ?', p.launchpad) / SUN,
+    buybackTrx: n('SELECT SUM(CAST(COALESCE(trx_equiv, trx_amount) AS REAL)) AS v FROM trades WHERE trader = ?', p.launchpad) / SUN,
     traders: n('SELECT COUNT(DISTINCT trader) AS v FROM trades WHERE trader != ?', p.launchpad),
     traders24h: sinceTs(DAY),
     traders7d: sinceTs(7 * DAY),
@@ -88,17 +88,18 @@ export function computeStats(db: DB, p: StatsParams, days: number) {
     revenue: {
       tradeFeesTrx: tradeFeesTrx / 2,
       launchFeesTrx: (tokens * p.createFeeSun) / SUN,
-      graduationFeesTrx: (graduated * p.migrationFeeSun) / SUN,
-      totalTrx: tradeFeesTrx / 2 + (tokens * p.createFeeSun + graduated * p.migrationFeeSun) / SUN,
+      graduationFeesTrx: (n('SELECT COUNT(*) AS v FROM tokens WHERE migrated = 1 AND quote IS NULL') * p.migrationFeeSun) / SUN,
+      totalTrx: tradeFeesTrx / 2 + (tokens * p.createFeeSun + n('SELECT COUNT(*) AS v FROM tokens WHERE migrated = 1 AND quote IS NULL') * p.migrationFeeSun) / SUN,
     },
     creatorFeesAccruedTrx: tradeFeesTrx / 2,
     creatorFeesPaidTrx: n('SELECT SUM(creator_fees_paid_trx) AS v FROM tokens'),
     holderRewardsFundedTrx: n('SELECT SUM(rewards_funded_trx) AS v FROM tokens'),
-    trxInCurves: n('SELECT SUM(CAST(real_trx AS REAL)) AS v FROM tokens WHERE migrated = 0') / SUN,
+    trxInCurves: n('SELECT SUM(CAST(real_trx AS REAL)) AS v FROM tokens WHERE migrated = 0 AND quote IS NULL') / SUN,
+    pairedTokens: n('SELECT COUNT(*) AS v FROM tokens WHERE quote IS NOT NULL'),
     lockedFeeTokens: n("SELECT COUNT(*) AS v FROM tokens WHERE fee_admin IS NULL"),
   };
   const topTokens = db.prepare(
-    `SELECT t.address, t.name, t.symbol, t.migrated, t.mcap_trx AS mcapTrx, SUM(CAST(x.trx_amount AS REAL)) / ${SUN} AS volumeTrx, COUNT(*) AS trades
+    `SELECT t.address, t.name, t.symbol, t.migrated, t.mcap_trx AS mcapTrx, SUM(CAST(COALESCE(x.trx_equiv, x.trx_amount) AS REAL)) / ${SUN} AS volumeTrx, COUNT(*) AS trades
      FROM trades x JOIN tokens t ON t.address = x.token
      WHERE x.trader != ? AND x.ts >= ? GROUP BY x.token ORDER BY volumeTrx DESC LIMIT 10`,
   ).all(p.launchpad, from) as Record<string, unknown>[];

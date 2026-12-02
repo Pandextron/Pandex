@@ -33,14 +33,14 @@ export function Contracts() {
   const rows: { name: string; addr?: string | null; what: string }[] = [
     { name: 'Launchpad', addr: c?.launchpad, what: 'Creates every token and runs all bonding curves: buying, selling, creator fees, burns and graduation.' },
     { name: 'Liquidity locker (migrator)', addr: c?.migrator, what: 'Moves a full curve into a SunSwap V3 pool and owns that liquidity forever. It has no function to remove liquidity. Collects pool fees and runs post-graduation buybacks.' },
-    { name: 'Rewards vault', addr: c?.rewardsVault, what: 'Converts the holder-rewards share into USDT or SUN for tokens that pay rewards in those, and sets the automatic payout terms (fee capped at 10%).' },
-    { name: 'Pay with USDT', addr: c?.zap, what: 'Swaps USDT to TRX on SunSwap and buys a token for you in one transaction. Holds nothing between transactions.' },
+    { name: 'Rewards vault', addr: c?.rewardsVault, what: 'Converts the holder-rewards share into the reward coin the creator chose (USDT, SUN, JST, HTX and others) on SunSwap, and sets the automatic payout terms (fee capped at 10%).' },
+    { name: 'Swap router (zap)', addr: c?.zap, what: 'Swaps USDT to TRX, or TRX to a pair coin, on SunSwap and buys a token for you in one transaction. Holds nothing between transactions.' },
   ];
 
   return (
     <div className="shell docs" style={{ maxWidth: 960 }}>
       <h1 style={{ font: '700 30px var(--font-display)', letterSpacing: '0.04em', textTransform: 'uppercase', margin: '28px 0 4px' }}>
-        <span className="up">{t('Contracts')}</span>
+        <span className="brand">{t('Contracts')}</span>
       </h1>
       <p className="muted" style={{ marginTop: 0 }}>{t('The smart contracts Pandex uses on TRON. Check any address on Tronscan.')}</p>
 

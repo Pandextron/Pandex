@@ -15,11 +15,18 @@ interface IPandexRewards {
 
 interface IMigratorBuyback {
     function buyback(address token) external payable returns (uint256 spent, uint256 burned);
+    function buybackToken(address token, uint256 amount) external returns (uint256 spent, uint256 burned);
+    function migrateToken(address token, address creator, uint256 tokenAmount, address quote, uint256 quoteAmount) external returns (address pool);
+}
+
+interface IERC20Q {
+    function balanceOf(address) external view returns (uint256);
 }
 
 interface IRewardToken {
     function exclude(address account) external;
     function distributeTRX() external payable;
+    function notifyRewards(uint256 amount) external;
     function openTransfers() external;
     function transfer(address, uint256) external returns (bool);
     function transferFrom(address, address, uint256) external returns (bool);
@@ -44,6 +51,9 @@ interface IRewardToken {
 ///        - hold burns and fire them when it wants (max 7 days, then anyone can fire them)
 ///      If the fee admin does nothing on-chain for 30 days, the wallet share is redirected to holders and burn
 ///      until it becomes active again. Pandex (the owner) has NO power over any token's fees or routing.
+///      Pairing: a curve is priced in TRX, or in an allowlisted TRC-20 "quote" token (e.g. SUN, JST, HTX). For a
+///      paired curve every amount (trades, fees, burns, holder rewards, graduation liquidity) is in that token; the
+///      field names below still say "trx" for the quote asset. The quote of a curve never changes after launch.
 contract PandexLaunchpad {
     // ---------------------------------------------------------------- constants (fixed at deploy)
     uint256 public constant TOTAL_SUPPLY = 1_000_000_000e18;
@@ -94,6 +104,11 @@ contract PandexLaunchpad {
     uint256 public protocolFees;
     uint256 public tokenCount;
 
+    // pairing
+    mapping(address => address) public quoteOf;          // token => quote token (address(0) = TRX)
+    mapping(address => uint256) public quoteVirtual;     // allowlisted quote => initial virtual reserve (0 = not allowed)
+    mapping(address => uint256) public protocolFeesToken; // quote token => protocol fees waiting for the treasury
+
     // fee admin
     struct PendingConfig {
         FeeConfig fc;
@@ -120,6 +135,8 @@ contract PandexLaunchpad {
 
     // ---------------------------------------------------------------- events
     event TokenCreated(address indexed token, address indexed creator, string name, string symbol, bytes32 metadataHash);
+    event TokenPaired(address indexed token, address indexed quote, uint256 virtualQuote);
+    event QuoteSet(address indexed quote, uint256 virtualQuote);
     event FeeConfigSet(address indexed token, address[3] recipients, uint16[3] bps, uint16 burnBps, uint16 holderBps);
     event FeeConfigProposed(address indexed token, address[3] recipients, uint16[3] bps, uint16 burnBps, uint16 holderBps, uint64 effectiveAt);
     event FeeConfigCancelled(address indexed token);
@@ -146,6 +163,7 @@ contract PandexLaunchpad {
     event BuybackBurn(address indexed token, uint256 trxSpent, uint256 tokensBurned);
     event Withdrawn(address indexed recipient, uint256 amount);
     event ProtocolFeesClaimed(uint256 amount);
+    event ProtocolFeesClaimedToken(address indexed quote, uint256 amount);
     event MigratorSet(address migrator);
     event CreationPaused(bool paused);
     event GuardianSet(address guardian);
@@ -234,7 +252,7 @@ contract PandexLaunchpad {
         uint256 minTokensOut,
         uint256 deadline
     ) external payable nonReentrant whenNotPaused beforeDeadline(deadline) returns (address token, uint256 bought) {
-        return _createToken(name_, symbol_, metadataHash, recipients, recipientBps, burnBps, holderBps, rewardToken, minHolderBalance, minTokensOut, false);
+        return _createToken(name_, symbol_, metadataHash, recipients, recipientBps, burnBps, holderBps, rewardToken, minHolderBalance, minTokensOut, false, address(0), 0);
     }
 
     /// @notice Same as createToken, but the fee split is locked forever in the same transaction
@@ -252,7 +270,31 @@ contract PandexLaunchpad {
         uint256 minTokensOut,
         uint256 deadline
     ) external payable nonReentrant whenNotPaused beforeDeadline(deadline) returns (address token, uint256 bought) {
-        return _createToken(name_, symbol_, metadataHash, recipients, recipientBps, burnBps, holderBps, rewardToken, minHolderBalance, minTokensOut, true);
+        return _createToken(name_, symbol_, metadataHash, recipients, recipientBps, burnBps, holderBps, rewardToken, minHolderBalance, minTokensOut, true, address(0), 0);
+    }
+
+    /// @notice Launch a token paired with an allowlisted quote token (e.g. JST): the curve, fees, burns and
+    ///         holder rewards are all in that token. The launch fee is still paid in TRX (msg.value).
+    ///         `quoteIn` (approve first) makes an optional first buy in the same transaction.
+    ///         Holder rewards of a paired token are paid in its quote token.
+    function createTokenPaired(
+        string calldata name_,
+        string calldata symbol_,
+        bytes32 metadataHash,
+        address[] calldata recipients,
+        uint16[] calldata recipientBps,
+        uint16 burnBps,
+        uint16 holderBps,
+        uint256 minHolderBalance,
+        address quote,
+        uint256 quoteIn,
+        uint256 minTokensOut,
+        uint256 deadline,
+        bool lockFees
+    ) external payable nonReentrant whenNotPaused beforeDeadline(deadline) returns (address token, uint256 bought) {
+        require(quote != address(0) && quoteVirtual[quote] != 0, "quote not allowed");
+        require(msg.value == createFee, "create fee");
+        return _createToken(name_, symbol_, metadataHash, recipients, recipientBps, burnBps, holderBps, quote, minHolderBalance, minTokensOut, lockFees, quote, quoteIn);
     }
 
     function _createToken(
@@ -266,26 +308,29 @@ contract PandexLaunchpad {
         address rewardToken,
         uint256 minHolderBalance,
         uint256 minTokensOut,
-        bool lockFees
+        bool lockFees,
+        address quote,
+        uint256 quoteIn
     ) internal returns (address token, uint256 bought) {
         require(!creationPaused, "paused");
         require(msg.value >= createFee, "create fee");
         FeeConfig memory fc = _validateFeeConfig(recipients, recipientBps, burnBps, holderBps);
         if (holderBps > 0) {
-            require(address(rewardTokenFactory) != address(0) && rewardsVault.isAllowed(rewardToken), "reward token");
+            // paired tokens pay holders in their quote token (no conversion needed)
+            require(address(rewardTokenFactory) != address(0) && (quote != address(0) || rewardsVault.isAllowed(rewardToken)), "reward token");
             require(minHolderBalance <= TOTAL_SUPPLY / 100, "min balance"); // at most 1% of supply
         }
-        token = _launch(name_, symbol_, metadataHash, fc, rewardToken, minHolderBalance);
+        token = _launch(name_, symbol_, metadataHash, fc, rewardToken, minHolderBalance, quote);
         if (lockFees) {
             feeAdmin[token] = address(0);
             emit FeeAdminChanged(token, msg.sender, address(0));
         }
 
-        uint256 rest = msg.value - createFee;
+        uint256 rest = quote == address(0) ? msg.value - createFee : _pullQuote(quote, msg.sender, quoteIn);
         if (rest > 0) {
             uint256 refund;
             (bought, refund) = _buy(token, rest, minTokensOut);
-            if (refund > 0) _sendTrx(msg.sender, refund);
+            if (refund > 0) _payQuote(quote, msg.sender, refund);
         }
     }
 
@@ -299,9 +344,42 @@ contract PandexLaunchpad {
         beforeDeadline(deadline)
         returns (uint256 tokensOut)
     {
+        require(quoteOf[token] == address(0), "paired: use buyWithQuote");
         uint256 refund;
         (tokensOut, refund) = _buy(token, msg.value, minTokensOut);
         if (refund > 0) _sendTrx(msg.sender, refund);
+    }
+
+    /// @notice Buy a paired token with its quote token (approve the launchpad first). Unused quote is refunded.
+    function buyWithQuote(address token, uint256 quoteIn, uint256 minTokensOut, uint256 deadline)
+        external
+        nonReentrant
+        whenNotPaused
+        beforeDeadline(deadline)
+        returns (uint256 tokensOut)
+    {
+        return _buyQuoteFor(token, msg.sender, quoteIn, minTokensOut);
+    }
+
+    /// @notice Buy a paired token for another wallet with quote tokens pulled from the caller (the TRX zap).
+    function buyForWithQuote(address token, address recipient, uint256 quoteIn, uint256 minTokensOut, uint256 deadline)
+        external
+        nonReentrant
+        whenNotPaused
+        beforeDeadline(deadline)
+        returns (uint256 tokensOut)
+    {
+        require(recipient != address(0), "recipient");
+        return _buyQuoteFor(token, recipient, quoteIn, minTokensOut);
+    }
+
+    function _buyQuoteFor(address token, address recipient, uint256 quoteIn, uint256 minTokensOut) internal returns (uint256 tokensOut) {
+        address q = quoteOf[token];
+        require(q != address(0), "not paired");
+        uint256 got = _pullQuote(q, msg.sender, quoteIn);
+        uint256 refund;
+        (tokensOut, refund) = _buyTo(token, recipient, got, minTokensOut);
+        if (refund > 0) _payQuote(q, recipient, refund);
     }
 
     /// @notice Buy for another wallet (used by the pay-with-token zap). Tokens and any refund go to `recipient`.
@@ -314,6 +392,7 @@ contract PandexLaunchpad {
         returns (uint256 tokensOut)
     {
         require(recipient != address(0), "recipient");
+        require(quoteOf[token] == address(0), "paired: use buyForWithQuote");
         uint256 refund;
         (tokensOut, refund) = _buyTo(token, recipient, msg.value, minTokensOut);
         if (refund > 0) _sendTrx(recipient, refund);
@@ -348,7 +427,7 @@ contract PandexLaunchpad {
 
         require(PandexToken(token).transferFrom(msg.sender, address(this), tokenAmount), "pull");
         emit Trade(token, msg.sender, false, trxOut, tokenAmount, fee, c.vTrx, c.vToken);
-        _sendTrx(msg.sender, trxOut);
+        _payQuote(quoteOf[token], msg.sender, trxOut);
     }
 
     // ---------------------------------------------------------------- graduation
@@ -361,8 +440,9 @@ contract PandexLaunchpad {
         require(m != address(0), "no migrator");
         c.migrated = true;
 
+        address q = quoteOf[token];
         uint256 trxAmount = c.realTrx;
-        uint256 mFee = migrationFee < trxAmount ? migrationFee : 0;
+        uint256 mFee = q == address(0) && migrationFee < trxAmount ? migrationFee : 0;
         trxAmount -= mFee;
         protocolFees += mFee;
         c.realTrx = 0;
@@ -371,7 +451,12 @@ contract PandexLaunchpad {
         PandexToken(token).openTransfers();
         if (rewards) IRewardToken(token).exclude(m);
         require(PandexToken(token).transfer(m, POOL_SUPPLY), "token to migrator");
-        pool = IPandexMigrator(m).migrate{value: trxAmount}(token, c.creator, POOL_SUPPLY);
+        if (q == address(0)) {
+            pool = IPandexMigrator(m).migrate{value: trxAmount}(token, c.creator, POOL_SUPPLY);
+        } else {
+            _payQuote(q, m, trxAmount);
+            pool = IMigratorBuyback(m).migrateToken(token, c.creator, POOL_SUPPLY, q, trxAmount);
+        }
         if (rewards) IRewardToken(token).exclude(pool);
         emit Migrated(token, pool, trxAmount, POOL_SUPPLY);
     }
@@ -403,9 +488,17 @@ contract PandexLaunchpad {
             toWallets = 0;
         }
 
+        address q = quoteOf[token];
         if (toHolders > 0) {
-            if (rewardTokenOf[token] == address(1)) IRewardToken(token).distributeTRX{value: toHolders}();
-            else rewardsVault.deposit{value: toHolders}(token);
+            if (q != address(0)) {
+                // paired: holders are paid in the quote token directly
+                _payQuote(q, token, toHolders);
+                IRewardToken(token).notifyRewards(toHolders);
+            } else if (rewardTokenOf[token] == address(1)) {
+                IRewardToken(token).distributeTRX{value: toHolders}();
+            } else {
+                rewardsVault.deposit{value: toHolders}(token);
+            }
             emit HolderRewardsFunded(token, toHolders);
         }
 
@@ -423,7 +516,8 @@ contract PandexLaunchpad {
                 bool last = i + 1 == MAX_RECIPIENTS || fc.recipients[i + 1] == address(0);
                 uint256 amt = last ? toWallets - paid : (toWallets * fc.bps[i]) / walletBps;
                 paid += amt;
-                _payOrOwe(token, r, amt);
+                if (q == address(0)) _payOrOwe(token, r, amt);
+                else { _payQuote(q, r, amt); emit CreatorFeePaid(token, r, amt); }
             }
         }
         emit CreatorFeesDistributed(token, toWallets, toBurn);
@@ -457,6 +551,12 @@ contract PandexLaunchpad {
         burnReserve[token] += msg.value;
     }
 
+    /// @notice Migrator returns unspent quote tokens of a paired buyback (already transferred here).
+    function refundBurnToken(address token, uint256 amount) external {
+        require(msg.sender == migrator, "migrator");
+        burnReserve[token] += amount;
+    }
+
     function _addToBurnVault(address token, uint256 amount) internal {
         if (burnReserve[token] == 0) burnSince[token] = uint64(block.timestamp);
         burnReserve[token] += amount;
@@ -470,7 +570,15 @@ contract PandexLaunchpad {
         if (!c.complete) {
             _buybackBurn(token, amount); // unspent part goes back to the vault
         } else {
-            (uint256 spent, uint256 burned) = IMigratorBuyback(migrator).buyback{value: amount}(token);
+            address q = quoteOf[token];
+            uint256 spent;
+            uint256 burned;
+            if (q == address(0)) {
+                (spent, burned) = IMigratorBuyback(migrator).buyback{value: amount}(token);
+            } else {
+                _payQuote(q, migrator, amount);
+                (spent, burned) = IMigratorBuyback(migrator).buybackToken(token, amount);
+            }
             emit BuybackBurn(token, spent, burned);
         }
         burnSince[token] = burnReserve[token] == 0 ? 0 : uint64(block.timestamp);
@@ -575,7 +683,15 @@ contract PandexLaunchpad {
     /// @notice Add TRX to a token's creator pot (used by the migrator for post-graduation DEX fees).
     function addCreatorFees(address token) external payable {
         require(curves[token].creator != address(0), "unknown token");
+        require(quoteOf[token] == address(0), "paired: use addCreatorFeesToken");
         creatorPot[token] += msg.value;
+    }
+
+    /// @notice Add quote tokens to a paired token's creator pot (pulled from the caller; approve first).
+    function addCreatorFeesToken(address token, uint256 amount) external nonReentrant {
+        address q = quoteOf[token];
+        require(curves[token].creator != address(0) && q != address(0), "not paired");
+        creatorPot[token] += _pullQuote(q, msg.sender, amount);
     }
 
     /// @notice Withdraw TRX that could not be pushed (e.g. recipient contract rejected TRX).
@@ -588,6 +704,14 @@ contract PandexLaunchpad {
     }
 
     /// @notice Anyone may trigger; funds always go to the immutable treasury.
+    function claimProtocolFeesToken(address quote) external nonReentrant {
+        uint256 amt = protocolFeesToken[quote];
+        require(amt > 0, "nothing");
+        protocolFeesToken[quote] = 0;
+        emit ProtocolFeesClaimedToken(quote, amt);
+        _payQuote(quote, treasury, amt);
+    }
+
     function claimProtocolFees() external nonReentrant {
         uint256 amt = protocolFees;
         require(amt > 0, "nothing");
@@ -675,6 +799,14 @@ contract PandexLaunchpad {
         emit GuardianSet(address(0));
     }
 
+    /// @notice Allow a quote token for NEW paired launches, with its initial virtual reserve (in quote units) sized so
+    ///         graduation lands at the same market cap as TRX curves. 0 disallows. Live curves are never affected.
+    function setQuote(address quote, uint256 virtualQuote) external onlyOwner {
+        require(quote != address(0), "quote");
+        quoteVirtual[quote] = virtualQuote;
+        emit QuoteSet(quote, virtualQuote);
+    }
+
     function setCreationPaused(bool p) external onlyOwner {
         creationPaused = p;
         emit CreationPaused(p);
@@ -692,7 +824,8 @@ contract PandexLaunchpad {
         bytes32 metadataHash,
         FeeConfig memory fc,
         address rewardToken,
-        uint256 minHolderBalance
+        uint256 minHolderBalance,
+        address quote
     ) internal returns (address token) {
         uint256 nameLen = bytes(name_).length;
         uint256 symLen = bytes(symbol_).length;
@@ -704,8 +837,9 @@ contract PandexLaunchpad {
         } else {
             token = address(new PandexToken(name_, symbol_, TOTAL_SUPPLY));
         }
+        uint256 v0 = quote == address(0) ? virtualTrx : quoteVirtual[quote];
         curves[token] = Curve({
-            vTrx: uint128(virtualTrx),
+            vTrx: uint128(v0),
             vToken: uint128(virtualToken),
             realTrx: 0,
             sold: 0,
@@ -720,6 +854,10 @@ contract PandexLaunchpad {
         unchecked { tokenCount++; }
         protocolFees += createFee;
         emit TokenCreated(token, msg.sender, name_, symbol_, metadataHash);
+        if (quote != address(0)) {
+            quoteOf[token] = quote;
+            emit TokenPaired(token, quote, v0);
+        }
         emit FeeAdminChanged(token, address(0), msg.sender);
         emit FeeConfigSet(token, fc.recipients, fc.bps, fc.burnBps, fc.holderBps);
         if (fc.holderBps > 0) emit HolderRewardsSet(token, fc.holderBps, rewardToken, minHolderBalance);
@@ -842,7 +980,28 @@ contract PandexLaunchpad {
         if (fee == 0) return;
         uint256 toCreator = (fee * creatorBps) / feeBps;
         creatorPot[token] += toCreator;
-        protocolFees += fee - toCreator;
+        address q = quoteOf[token];
+        if (q == address(0)) protocolFees += fee - toCreator;
+        else protocolFeesToken[q] += fee - toCreator;
+    }
+
+    /// @dev Pull quote tokens, verified by balance change (tolerates TRC-20s that return nothing).
+    function _pullQuote(address q, address from, uint256 amount) internal returns (uint256 got) {
+        if (amount == 0) return 0;
+        uint256 b0 = IERC20Q(q).balanceOf(address(this));
+        (bool ok,) = q.call(abi.encodeWithSelector(0x23b872dd, from, address(this), amount));
+        require(ok, "quote pull");
+        got = IERC20Q(q).balanceOf(address(this)) - b0;
+        require(got > 0, "quote pull");
+    }
+
+    /// @dev Pay TRX (q == 0) or a quote token, verified by the recipient's balance change.
+    function _payQuote(address q, address to, uint256 amount) internal {
+        if (amount == 0) return;
+        if (q == address(0)) return _sendTrx(to, amount);
+        uint256 b0 = IERC20Q(q).balanceOf(to);
+        (bool ok,) = q.call(abi.encodeWithSelector(0xa9059cbb, to, amount));
+        require(ok && IERC20Q(q).balanceOf(to) >= b0 + amount, "quote send");
     }
 
     /// @dev Push TRX; if the recipient rejects it, record it so they can withdraw() later.

@@ -108,9 +108,10 @@ contract PandexRewardToken {
         _distribute(msg.value);
     }
 
-    /// @notice Token rewards: the vault transfers rewardToken here first, then notifies the amount.
+    /// @notice Token rewards: the vault (converted rewards) or the launchpad (paired tokens, paid in their quote
+    ///         token) transfers rewardToken here first, then notifies the amount.
     function notifyRewards(uint256 amount) external {
-        require(rewardToken != address(0) && msg.sender == rewardsVault, "vault");
+        require(rewardToken != address(0) && (msg.sender == rewardsVault || msg.sender == launchpad), "vault");
         _distribute(amount);
     }
 

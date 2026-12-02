@@ -18,6 +18,7 @@ const SECTIONS: { id: string; title: string; steps?: string[]; body?: string[] }
     id: 'trade', title: 'Buy and sell',
     body: [
       'Before graduation every token trades against TRX on its bonding curve: each buy raises the price, each sell lowers it. You can always sell back to the curve.',
+      'Some tokens are paired with another TRON coin (for example SUN, JST or HTX) instead of TRX. Their curve, sells and holder rewards are in that coin, and at graduation the pool is TOKEN/coin. You can still pay with TRX: it is swapped to the pair coin in the same transaction.',
       'You can also pay with USDT: it is swapped to TRX on SunSwap in the same transaction. The first time, your wallet asks you to approve USDT.',
       'Set a maximum slippage to protect your trade if the price moves before it confirms. Every trade costs a 1% fee plus the TRON network fee (energy and bandwidth).',
     ],
@@ -68,7 +69,7 @@ export function Docs() {
   return (
     <div className="shell docs" style={{ maxWidth: 860 }}>
       <h1 style={{ font: '700 30px var(--font-display)', letterSpacing: '0.04em', textTransform: 'uppercase', margin: '28px 0 4px' }}>
-        {t('How')} <span className="up">{t('Pandex')}</span> {t('works')}
+        {t('How')} <span className="brand">{t('Pandex')}</span> {t('works')}
       </h1>
       <p className="muted" style={{ marginTop: 0 }}>{t('Everything you need to launch, trade and manage a token, in plain words.')}</p>
       <nav className="docs-toc">
@@ -77,12 +78,12 @@ export function Docs() {
       </nav>
       {SECTIONS.map((s, i) => (
         <section key={s.id} id={s.id} className="facet docs-sec">
-          <h2><span className="up">{String(i + 1).padStart(2, '0')}</span> {t(s.title)}</h2>
+          <h2><span className="brand">{String(i + 1).padStart(2, '0')}</span> {t(s.title)}</h2>
           {s.steps && <ol>{s.steps.map((x) => <li key={x}>{t(x)}</li>)}</ol>}
           {s.body?.map((x) => <p key={x}>{t(x)}</p>)}
         </section>
       ))}
-      <p className="dim" style={{ fontSize: 12 }}>{t('Questions? Read the')} <Link to="/terms" className="up">{t('Terms of Use')}</Link>.</p>
+      <p className="dim" style={{ fontSize: 12 }}>{t('Questions? Read the')} <Link to="/terms" className="brand">{t('Terms of Use')}</Link>.</p>
     </div>
   );
 }

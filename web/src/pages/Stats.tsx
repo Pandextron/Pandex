@@ -41,7 +41,7 @@ export function Stats() {
   return (
     <div className="shell stats">
       <div className="row" style={{ margin: '24px 0 16px', flexWrap: 'wrap', gap: 12 }}>
-        <h1 style={{ font: '700 30px var(--font-display)', margin: 0, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{t('Pandex')} <span className="up">{t('stats')}</span></h1>
+        <h1 style={{ font: '700 30px var(--font-display)', margin: 0, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{t('Pandex')} <span className="brand">{t('stats')}</span></h1>
         <div className="spacer" />
         <div className="tabs" role="group" aria-label={t('Time range')}>
           {RANGES.map((r) => <button key={r.d} className={'tab' + (days === r.d ? ' on' : '')} onClick={() => setDays(r.d)}>{t(r.l)}</button>)}
@@ -98,7 +98,7 @@ export function Stats() {
                   {s.topTokens.map((x, i) => (
                     <tr key={x.address}>
                       <td className="dim">{i + 1}</td>
-                      <td><Link to={`/t/${x.address}`}>{x.name} <span className="up">${x.symbol}</span></Link>{x.migrated ? <span className="chip chip-red" style={{ marginLeft: 6 }}>{t('GRADUATED')}</span> : null}</td>
+                      <td><Link to={`/t/${x.address}`}>{x.name} <span className="brand">${x.symbol}</span></Link>{x.migrated ? <span className="chip chip-red" style={{ marginLeft: 6 }}>{t('GRADUATED')}</span> : null}</td>
                       <td>{num(x.volumeTrx)} TRX</td>
                       <td>{num(x.trades)}</td>
                       <td>{usd(x.mcapTrx * px)}</td>

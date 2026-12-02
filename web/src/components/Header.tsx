@@ -64,7 +64,7 @@ function LiveTicker() {
             </Link>
           ) : (
             <Link key={i} to={`/t/${e.token}`}>
-              <b className="up">{t('NEW')}</b> ${e.symbol} · {e.name}
+              <b className="brand">{t('NEW')}</b> ${e.symbol} · {e.name}
             </Link>
           ),
         )}
@@ -77,7 +77,7 @@ export function Footer() {
   return (
     <footer className="footer">
       PANDEX · {t('RED MEANS UP')} · {t('Non-custodial interface on TRON. Tokens can go to zero. Pairing is pricing, not ownership.')}{' '}
-      {t('Holder rewards are discretionary and not income. Not available in the US, UK, Canada or sanctioned regions.')} · <Link to="/terms" className="up">{t('Terms of Use')}</Link> · <Link to="/docs" className="up">{t('Docs')}</Link> · <Link to="/contracts" className="up">{t('Contracts')}</Link> · <Link to="/stats" className="up">{t('Stats')}</Link> · {t('Charts by')} <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer noopener">TradingView</a>
+      {t('Holder rewards are discretionary and not income. Not available in the US, UK, Canada or sanctioned regions.')} · <Link to="/terms" className="brand">{t('Terms of Use')}</Link> · <Link to="/docs" className="brand">{t('Docs')}</Link> · <Link to="/contracts" className="brand">{t('Contracts')}</Link> · <Link to="/stats" className="brand">{t('Stats')}</Link> · {t('Charts by')} <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer noopener">TradingView</a>
     </footer>
   );
 }

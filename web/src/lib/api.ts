@@ -40,6 +40,9 @@ export interface Token {
     minHolderBalance: string;
     fundedTrx: number;
   } | null;
+  /** Pair token for paired launches (null = TRX). Curve amounts (realTrx, pots, burn vault) are in this token. */
+  quote?: RewardTokenInfo | null;
+  priceQuote?: number | null;
   /** Fee wallet labels set by the fee manager ("Marketing", "Dev"…), keyed by address. Single-token responses only. */
   labels?: Record<string, string>;
   admin?: {
@@ -49,7 +52,7 @@ export interface Token {
   };
 }
 
-export interface RewardTokenInfo { symbol: string; address: string; decimals: number; name?: string; logo?: string; group?: string }
+export interface RewardTokenInfo { symbol: string; address: string; decimals: number; name?: string; logo?: string; group?: string; pair?: boolean }
 
 export interface Trade {
   txId: string;
@@ -62,6 +65,8 @@ export interface Trade {
   ts: number;
   /** In a block that is not final yet (shown within seconds, confirmed after ~1 min). */
   pending?: boolean;
+  /** Raw amount in the pair token (paired tokens only); `trx` is always the TRX value. */
+  quoteAmount?: string | null;
 }
 
 export interface Candle { t: number; o: number; h: number; l: number; c: number; v: number }
@@ -69,6 +74,8 @@ export interface Holder { holder: string; amount: string; isCurve: boolean }
 export interface AppConfig {
   launchpad: string; trxUsd: number; maxImageBytes: number; rewardTokens: RewardTokenInfo[]; zap?: string | null;
   publicApiUrl?: string;
+  /** Tokens new launches may pair with (TRX is always available). */
+  pairTokens?: RewardTokenInfo[];
   contracts?: { launchpad: string; migrator: string | null; rewardsVault: string | null; zap: string | null };
 }
 

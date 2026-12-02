@@ -66,17 +66,17 @@ const panel = (page, title) => page.locator('section.panel', { has: page.locator
   await connect(h, APP + '#/t/' + token);
   await h.waitForSelector('text=Pay with', { timeout: 30000 });
   await panel(h, 'Trade').getByRole('button', { name: 'USDT', exact: true }).click();
-  await h.getByRole('button', { name: '50 USDT' }).click();
+  await h.locator('.quick button').nth(1).click();
   await h.waitForTimeout(800);
   await panel(h, 'Trade').screenshot({ path: path.join(SHOTS, 'v3-pay-usdt.png') });
   await h.getByRole('button', { name: /^Buy \$ADMN/ }).click();
   await h.waitForSelector('text=Bought ✓', { timeout: 90000 });
   console.log('✓ bought with USDT');
   await panel(h, 'Trade').getByRole('button', { name: 'TRX', exact: true }).click();
-  await h.getByRole('button', { name: '1000 TRX' }).click();
+  await h.getByRole('button', { name: '1,000 TRX' }).click();
   await h.getByRole('button', { name: /^Buy \$ADMN/ }).click();
   await h.waitForSelector('text=Bought ✓', { timeout: 90000 });
-  await h.getByRole('button', { name: '1000 TRX' }).click();
+  await h.getByRole('button', { name: '1,000 TRX' }).click();
   await h.getByRole('button', { name: /^Buy \$ADMN/ }).click();
   await h.waitForTimeout(6000);
   console.log('✓ bought with TRX');
@@ -95,33 +95,32 @@ const panel = (page, title) => page.locator('section.panel', { has: page.locator
   await h.waitForTimeout(3000);
   await panel(h, 'Holder rewards').screenshot({ path: path.join(SHOTS, 'v3-rewards.png') });
 
-  // 4. fee admin: hold burns, schedule a change, offer handover
+  // 4. fee manager (Manage page): save burns, schedule a change (burn -> holders), offer handover
   await c.reload();
   await c.waitForTimeout(3000);
-  await c.getByRole('button', { name: /Manage \(you are the fee admin\)/ }).click();
-  await c.getByRole('checkbox').click();
-  await c.waitForSelector('text=Burns on hold ✓', { timeout: 60000 });
-  await c.getByRole('button', { name: /Add wallet/ }).click();
-  const fp = panel(c, 'Creator fees');
-  await fp.getByPlaceholder('Wallet (T…)').nth(1).fill(owner.defaultAddress.base58);
-  await fp.getByLabel('Wallet 1 %').fill('20');
-  await fp.getByLabel('Wallet 2 %').fill('20');
-  await fp.getByLabel('Holders %').fill('50');
-  await fp.getByLabel('Burn %').fill('10');
-  await c.getByRole('button', { name: 'Schedule change' }).click();
+  await c.getByRole('link', { name: /Manage fees/ }).click();
+  await c.waitForSelector('text=1 · Where fees go');
+  await c.getByText('Save up, burn when I choose').click();
+  await c.waitForSelector('text=Burns are saved up ✓', { timeout: 60000 });
+  await c.getByLabel('Holders %').fill('60');
+  await c.getByLabel('Burn %').fill('0');
+  await c.getByRole('button', { name: 'Save change' }).click();
   await c.waitForSelector('text=Change scheduled ✓', { timeout: 60000 });
-  await c.waitForSelector('text=Routing change scheduled', { timeout: 30000 });
-  console.log('✓ routing change scheduled (24h)');
-  await fp.getByPlaceholder('Hand over to wallet (T…)').fill(holder.defaultAddress.base58);
+  console.log('✓ routing change scheduled (burn -> holders, 24h)');
+  await c.getByLabel('Holders %').fill('30');
+  await c.getByLabel('Burn %').fill('0');
+  const saveDisabled = await c.getByRole('button', { name: 'Save change' }).isDisabled();
+  console.log(saveDisabled ? '✓ lowering burn + holders is blocked in the UI' : '✗ lowering was allowed');
+  await c.getByPlaceholder('New manager wallet (T…)').fill(holder.defaultAddress.base58);
   await c.getByRole('button', { name: 'Offer' }).click();
   await c.waitForSelector('text=Handover offered ✓', { timeout: 60000 });
   await c.waitForTimeout(1500);
-  await fp.screenshot({ path: path.join(SHOTS, 'v3-admin.png') });
+  await c.screenshot({ path: path.join(SHOTS, 'v3-admin.png'), fullPage: true });
 
   // 5. new admin accepts
   await h.reload();
-  await h.getByRole('button', { name: 'Accept fee admin role' }).click();
-  await h.waitForSelector('text=You are now the fee admin ✓', { timeout: 60000 });
+  await h.getByRole('button', { name: /Accept: become this token/ }).click();
+  await h.waitForSelector('text=You now manage this token ✓', { timeout: 60000 });
   await h.waitForTimeout(2000);
   const adminNow = TronWeb.address.fromHex((await holder.contract(JSON.parse(fs.readFileSync(path.join(__dirname, '../../contracts/build/PandexLaunchpad.json'), 'utf8')).abi, DEP.launchpad).feeAdmin(token).call()));
   console.log(adminNow === holder.defaultAddress.base58 ? '✓ handover accepted' : '✗ admin is ' + adminNow);

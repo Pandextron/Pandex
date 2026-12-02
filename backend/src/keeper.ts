@@ -24,7 +24,13 @@ export class Keeper {
   private running = false;
   private lastRun = new Map<string, number>(); // periodic jobs per token
 
-  constructor(private db: DB, private cfg: Config, private log: (msg: string, extra?: object) => void) {
+  constructor(
+    private db: DB,
+    private cfg: Config,
+    private log: (msg: string, extra?: object) => void,
+    /** TRX value of one whole quote token (paired curves), for thresholds. */
+    private quoteRate: (quote: string) => { trxPerWhole: number; decimals: number } | null = () => null,
+  ) {
     this.tw = new TronWeb({ fullHost: cfg.TRON_NODE, privateKey: cfg.KEEPER_KEY!, headers: cfg.TRONGRID_API_KEY ? { 'TRON-PRO-API-KEY': cfg.TRONGRID_API_KEY } : {} });
   }
 
@@ -64,8 +70,14 @@ export class Keeper {
 
   async tick() {
     const tokens = this.db
-      .prepare(`SELECT address, progress, complete, migrated, pool, holder_bps, reward_token, min_holder_balance FROM tokens WHERE hidden = 0 ORDER BY last_trade_at DESC NULLS LAST LIMIT 300`)
-      .all() as { address: string; progress: number; complete: number; migrated: number; pool: string | null; holder_bps: number; reward_token: string | null; min_holder_balance: string | null }[];
+      .prepare(`SELECT address, progress, complete, migrated, pool, holder_bps, reward_token, min_holder_balance, quote FROM tokens WHERE hidden = 0 ORDER BY last_trade_at DESC NULLS LAST LIMIT 300`)
+      .all() as { address: string; progress: number; complete: number; migrated: number; pool: string | null; holder_bps: number; reward_token: string | null; min_holder_balance: string | null; quote: string | null }[];
+    // Pots of paired curves are in their quote token: value them in TRX for the thresholds.
+    const toTrx = (t: { quote: string | null }, raw: bigint) => {
+      if (!t.quote) return Number(raw) / SUN;
+      const r = this.quoteRate(t.quote);
+      return r ? (Number(raw) / 10 ** r.decimals) * r.trxPerWhole : 0;
+    };
     const launchpad = this.cfg.LAUNCHPAD_ADDRESS;
 
     for (const t of tokens) {
@@ -73,20 +85,24 @@ export class Keeper {
       const kd = 'dist:' + t.address;
       if (!this.skip(kd)) {
         try {
-          const pot = Number(BigInt('0x' + ((await this.read(launchpad, 'creatorPot(address)', [{ type: 'address', value: t.address }])) || '0'))) / SUN;
-          if (pot >= this.cfg.KEEPER_DISTRIBUTE_MIN_TRX) await this.send(launchpad, 'distributeCreatorFees(address)', [{ type: 'address', value: t.address }], `distribute ${t.address} (${pot} TRX)`);
+          const pot = toTrx(t, BigInt('0x' + ((await this.read(launchpad, 'creatorPot(address)', [{ type: 'address', value: t.address }])) || '0')));
+          if (pot >= this.cfg.KEEPER_DISTRIBUTE_MIN_TRX) {
+            await this.send(launchpad, 'distributeCreatorFees(address)', [{ type: 'address', value: t.address }], `distribute ${t.address} (${pot} TRX)`);
+            this.soon('payout:' + t.address, this.cfg.KEEPER_PAYOUT_EVERY_MS); // holders were just funded
+          }
         } catch (e) { this.fail(kd); this.log('keeper distribute failed', { token: t.address, err: String(e) }); }
       }
 
       // 2. convert holder rewards for token-denominated reward tokens
       const vault = this.cfg.REWARDS_VAULT_ADDRESS;
       const kc = 'conv:' + t.address;
-      if (vault && t.holder_bps > 0 && t.reward_token && t.reward_token !== 'TRX' && !this.skip(kc)) {
+      if (vault && !t.quote && t.holder_bps > 0 && t.reward_token && t.reward_token !== 'TRX' && !this.skip(kc)) {
         try {
           const pot = BigInt('0x' + ((await this.read(vault, 'pot(address)', [{ type: 'address', value: t.address }])) || '0'));
           if (Number(pot) / SUN >= this.cfg.KEEPER_CONVERT_MIN_TRX) {
             const minOut = await this.minOutFor(vault, t.reward_token, pot);
             await this.send(vault, 'convert(address,uint256)', [{ type: 'address', value: t.address }, { type: 'uint256', value: minOut.toString() }], `convert ${t.address} (${Number(pot) / SUN} TRX)`);
+            this.soon('payout:' + t.address, this.cfg.KEEPER_PAYOUT_EVERY_MS);
           }
         } catch (e) { this.fail(kc); this.log('keeper convert failed', { token: t.address, err: String(e) }); }
       }
@@ -105,7 +121,7 @@ export class Keeper {
       const kb = 'burn:' + t.address;
       if (!this.skip(kb)) {
         try {
-          const vault = Number(BigInt('0x' + ((await this.read(launchpad, 'burnReserve(address)', [{ type: 'address', value: t.address }])) || '0'))) / SUN;
+          const vault = toTrx(t, BigInt('0x' + ((await this.read(launchpad, 'burnReserve(address)', [{ type: 'address', value: t.address }])) || '0')));
           if (vault >= this.cfg.KEEPER_BURN_MIN_TRX && (await this.simulate(launchpad, 'burnPending(address)', [{ type: 'address', value: t.address }]))) {
             await this.send(launchpad, 'burnPending(address)', [{ type: 'address', value: t.address }], `burn ${t.address} (${vault} TRX)`);
           }
@@ -123,6 +139,11 @@ export class Keeper {
         catch (e) { this.log('keeper collect failed', { token: t.address, err: String(e) }); }
       }
     }
+  }
+
+  /** Make a periodic job run again ~30s from now (after the funding transaction has confirmed). */
+  private soon(key: string, every: number) {
+    this.lastRun.set(key, Date.now() - every + 30_000);
   }
 
   private due(key: string, every: number) {

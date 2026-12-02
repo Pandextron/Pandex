@@ -4,7 +4,7 @@ function S({ n, title, children }: { n: number; title: string; children: ReactNo
   return (
     <section style={{ marginTop: 22 }}>
       <h2 style={{ font: '600 17px var(--font-display)', letterSpacing: '0.04em', margin: '0 0 8px' }}>
-        <span className="up">{n}.</span> {title}
+        <span className="brand">{n}.</span> {title}
       </h2>
       <div className="muted" style={{ lineHeight: 1.8 }}>{children}</div>
     </section>
@@ -19,7 +19,7 @@ export function TermsZh({ updated, onEnglish }: { updated: string; onEnglish: ()
   return (
     <div className="shell" style={{ maxWidth: 820 }}>
       <h1 style={{ font: '700 30px var(--font-display)', letterSpacing: '0.04em', margin: '28px 0 4px' }}>
-        使用<span className="up">条款</span>
+        使用<span className="brand">条款</span>
       </h1>
       <p className="notice" style={{ fontSize: 14 }}>
         本中文版本仅供参考。如中英文版本有任何不一致，以英文版本为准。{' '}

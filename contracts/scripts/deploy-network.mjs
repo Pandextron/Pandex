@@ -24,7 +24,8 @@ const NETWORKS = {
     migrationFee: 10n,
     // Nile tokens with SunSwap V3 WTRX pools (tier with the most liquidity, checked 2026-11-29)
     rewardTokens: [['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 500], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 3000]], // USDT, SUN
-    zapRoutes: [['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 500]], // pay with USDT
+    zapRoutes: [['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 500], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 3000]], // pay with USDT; SUN route for paired buys
+    pairTokens: ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt'], // SUN on Nile (route above)
     // Automatic payout terms [reward token ('' = TRX), min payout, fee per payout] in raw units (fee <= 10% of min)
     payoutTerms: [['', 20_000_000n, 1_500_000n], ['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 30_000_000n, 3_000_000n], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 1000n * E18, 60n * E18]],
   },
@@ -45,6 +46,8 @@ const NETWORKS = {
       'TXL6rJbvmjD46zeN1JssfgxvSo99qC8MRT', // SUNDOG
     ],
     zapRoutes: [['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 500]],
+    zapRoutesV2: ['TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', 'TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', 'TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6'], // SUN, JST, HTX (pair buys with TRX)
+    pairTokens: ['TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', 'TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', 'TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6'], // SUN, JST, HTX
     payoutTerms: [], // set explicitly before mainnet
   },
 };
@@ -95,11 +98,27 @@ for (const [rt, min, fee] of net.payoutTerms ?? []) {
   await send(tw, vc, 'setPayoutTerms', [rt || 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', min.toString(), fee.toString()]);
   console.log('payout terms', rt || 'TRX', String(min), String(fee));
 }
-const zap = await deploy(tw, A.PandexZap, [net.v3Factory, net.wtrx, pad.address], { userFeePercentage: 100 });
+const zap = await deploy(tw, A.PandexZap, [net.v3Factory, net.v2Factory || 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', net.wtrx, pad.address], { userFeePercentage: 100 });
 console.log('zap', zap.address);
 for (const [t, fee] of net.zapRoutes ?? []) {
   try { await send(tw, await tw.contract(A.PandexZap.abi, zap.address), 'setRoute', [t, fee]); console.log('zap route', t, fee); }
   catch (e) { console.log('skip zap route', t, e.message); }
+}
+for (const t of net.zapRoutesV2 ?? []) {
+  try { await send(tw, await tw.contract(A.PandexZap.abi, zap.address), 'setRouteV2', [t]); console.log('zap V2 route', t); }
+  catch (e) { console.log('skip zap V2 route', t, e.message); }
+}
+// Pairing: each quote's virtual reserve = virtualTrx valued in that token at today's price, so paired curves
+// graduate at the same market cap as TRX curves.
+const zc = await tw.contract(A.PandexZap.abi, zap.address);
+for (const q of net.pairTokens ?? []) {
+  try {
+    const out = BigInt((await zc.quoteTrxToToken(q, virtualTrx.toString()).call()).toString());
+    if (out === 0n) throw new Error('no route/price');
+    const virtualQuote = (out * 1000n) / 997n; // undo the pool fee in the quote
+    await send(tw, await tw.contract(A.PandexLaunchpad.abi, pad.address), 'setQuote', [q, virtualQuote.toString()]);
+    console.log('pair token', q, 'virtual', virtualQuote.toString());
+  } catch (e) { console.log('skip pair token', q, e.message); }
 }
 
 const out = {

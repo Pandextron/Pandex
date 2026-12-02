@@ -45,7 +45,7 @@ export function Manage() {
       <div className="shell">
         <Empty title={t("Only this token's fee manager can open this page")}>
           {st.feeAdmin ? <>{t('Manager:')} <span className="mono">{short(st.feeAdmin)}</span>. {t('Connect that wallet.')}</> : t('The manager role was renounced.')}<br />
-          <Link to={`/t/${token}`} className="up">{t('← Back to {s}', { s: '$' + tk.symbol })}</Link>
+          <Link to={`/t/${token}`} className="brand">{t('← Back to {s}', { s: '$' + tk.symbol })}</Link>
         </Empty>
       </div>
     );
@@ -58,6 +58,8 @@ export function Manage() {
   const days = st ? Math.max(1, Math.round(st.inactivityMs / 86_400_000)) : 30;
   const holdDays = st ? Math.max(1, Math.round(st.burnMaxHoldMs / 86_400_000)) : 7;
   const graduating = tk.complete && !tk.migrated;
+  const dec = tk.quote?.decimals ?? 6;
+  const u = tk.quote?.symbol ?? 'TRX';
 
   return (
     <div className="shell manage">
@@ -153,14 +155,14 @@ export function Manage() {
           </label>
           <div className="big-stat">
             <small>{t('Saved for burning')}</small>
-            <b className="mono">{st ? trxStr(st.burnVault) : '—'} TRX</b>
+            <b className="mono">{st ? trxStr(st.burnVault, dec) : '—'} {u}</b>
             {st && st.burnVault > 0n && st.burnSince > 0 && st.manualBurn && <small>{t('fires on its own in {d}', { d: until(st.burnSince + st.burnMaxHoldMs) })}</small>}
           </div>
           <button className="btn btn-red btn-block" disabled={busy || !st || st.burnVault === 0n || graduating} onClick={() => run(t('Burned'), () => lp.adminCall('burnNow(address,uint256)', token, [{ type: 'uint256', value: 0 }]))}>
-            🔥 {t('Burn {n} TRX now', { n: st ? trxStr(st.burnVault) : '' })}
+            🔥 {t('Burn {n} {u} now', { n: st ? trxStr(st.burnVault, dec) : '', u })}
           </button>
           {graduating && <p className="help">{t('The curve is full: burns continue on SunSwap after graduation.')}</p>}
-          <p className="help">{t('Fees waiting to be paid out:')} {pot === null ? '—' : `${trxStr(pot)} TRX`}. <button className="link" disabled={busy || !pot} onClick={() => run(t('Paid out'), () => lp.distributeCreatorFees(token))}>{t('Pay out now')}</button></p>
+          <p className="help">{t('Fees waiting to be paid out:')} {pot === null ? '—' : `${trxStr(pot, dec)} ${u}`}. <button className="link" disabled={busy || !pot} onClick={() => run(t('Paid out'), () => lp.distributeCreatorFees(token))}>{t('Pay out now')}</button></p>
         </section>
 
         {/* ---------------- role */}

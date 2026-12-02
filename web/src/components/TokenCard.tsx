@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import type { Token } from '../lib/api';
 import { ago, short, usd, pct } from '../lib/format';
 import { Progress, TokenImage } from './ui';
+import { TokenLogo } from './TokenPicker';
 import { t } from '../lib/i18n';
 
 export function TokenCard({ t: tk }: { t: Token }) {
@@ -11,7 +12,7 @@ export function TokenCard({ t: tk }: { t: Token }) {
         <TokenImage src={tk.image} alt={tk.name} />
         <div style={{ minWidth: 0 }}>
           <h3 title={tk.name}>{tk.name}</h3>
-          <div className="ticker">${tk.symbol}</div>
+          <div className="ticker">${tk.symbol}{tk.quote && <span className="pair-mini" title={t('Paired with {s}', { s: tk.quote.symbol })}> <TokenLogo tok={tk.quote} size={12} /> {tk.quote.symbol}</span>}</div>
           <div className="desc">{tk.metadata?.description || <span className="dim">{t('No description')}</span>}</div>
         </div>
       </div>

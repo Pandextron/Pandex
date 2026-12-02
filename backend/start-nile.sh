@@ -15,4 +15,5 @@ export LAUNCHPAD_ADDRESS="$(j launchpad)" START_BLOCK="$(j startBlock)" MIGRATOR
 export REWARDS_VAULT_ADDRESS="$(j rewardsVault)" ZAP_ADDRESS="$(j zap)"
 [ -f data/keeper-key.txt ] && export KEEPER_KEY="$(cat data/keeper-key.txt)"
 export REWARD_TOKENS=USDT:TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf:6,SUN:TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt:18
+export PAIR_TOKENS=SUN:TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt:18
 npm start

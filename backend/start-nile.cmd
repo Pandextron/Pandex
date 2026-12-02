@@ -30,6 +30,7 @@ for /f "delims=" %%a in ('node -p "require('%DEP%').migrator"') do set MIGRATOR_
 for /f "delims=" %%a in ('node -p "require('%DEP%').rewardsVault"') do set REWARDS_VAULT_ADDRESS=%%a
 for /f "delims=" %%a in ('node -p "require('%DEP%').zap || ''"') do set ZAP_ADDRESS=%%a
 set REWARD_TOKENS=USDT:TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf:6,SUN:TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt:18
+set PAIR_TOKENS=SUN:TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt:18
 
 REM Optional: the bot (keeper). Put its private key in data\keeper-key.txt to switch it on.
 if exist data\keeper-key.txt (

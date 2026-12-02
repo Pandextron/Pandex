@@ -71,7 +71,7 @@ before(async () => {
   // Small curve (1,000 TRX virtual) so a test can fill it.
   padAddr = (await deploy(owner, A.TestLaunchpad, [treasury, (1_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (10n * SUN).toString(), rfac, vaultAddr], { userFeePercentage: 1 })).address;
   migAddr = (await deploy(owner, A.PandexV3Migrator, [padAddr, factoryAddr, wtrxAddr, treasury])).address;
-  zapAddr = (await deploy(owner, A.PandexZap, [factoryAddr, wtrxAddr, padAddr])).address;
+  zapAddr = (await deploy(owner, A.PandexZap, [factoryAddr, ZERO, wtrxAddr, padAddr])).address;
   const v = await owner.contract(A.PandexRewards.abi, vaultAddr);
   await send(owner, v, 'setLaunchpad', [padAddr]);
   await send(owner, await pad(owner), 'setMigrator', [migAddr]);

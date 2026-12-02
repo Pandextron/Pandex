@@ -31,6 +31,29 @@ async function main() {
     migrationFeeSun: Number((await pad.migrationFee().call()).toString()),
   };
 
+  // Quote tokens of paired curves: TRX value of one whole token, refreshed every minute from the zap's route.
+  const pairList: { address: string; decimals: number }[] = [];
+  if (config.REWARD_TOKENS_FILE) for (const t of JSON.parse(fs.readFileSync(config.REWARD_TOKENS_FILE, 'utf8')) as { address: string; decimals: number; pair?: boolean }[]) if (t.pair) pairList.push(t);
+  for (const x of config.PAIR_TOKENS.split(',').map((v) => v.trim()).filter(Boolean)) {
+    const [, address, decimals] = x.split(':');
+    if (!pairList.some((p) => p.address === address)) pairList.push({ address, decimals: Number(decimals ?? 18) });
+  }
+  const rates = new Map<string, { trxPerWhole: number; decimals: number }>();
+  const refreshRates = async () => {
+    if (!config.ZAP_ADDRESS) return;
+    for (const p of pairList) {
+      try {
+        const r = await tw.transactionBuilder.triggerConstantContract(config.ZAP_ADDRESS, 'quoteTokenToTrx(address,uint256)', {},
+          [{ type: 'address', value: p.address }, { type: 'uint256', value: (10n ** BigInt(p.decimals)).toString() }], config.LAUNCHPAD_ADDRESS);
+        const out = Number(BigInt('0x' + (r.constant_result?.[0] || '0'))) / 1e6;
+        if (out > 0) rates.set(p.address, { trxPerWhole: out, decimals: p.decimals });
+      } catch { /* keep the last known rate */ }
+    }
+  };
+  await refreshRates();
+  setInterval(() => void refreshRates(), 60_000).unref();
+  const quoteRate = (q: string) => rates.get(q) ?? null;
+
   const sanctioned = new Set<string>();
   if (config.SANCTIONS_FILE) {
     for (const line of fs.readFileSync(config.SANCTIONS_FILE, 'utf8').split('\n')) if (line.trim()) sanctioned.add(line.trim());
@@ -43,6 +66,7 @@ async function main() {
     pollMs: config.POLL_MS,
     initialVTrx,
     initialVToken,
+    quoteRate,
   });
   const logRef: { log: (msg: string, extra?: object) => void } = { log: (m, e) => console.log(m, e ?? '') };
   const monitor = config.MONITOR_ENABLED ? new Monitor(db, config, indexer, (m, e) => logRef.log(m, e)) : undefined;
@@ -52,7 +76,7 @@ async function main() {
 
   await app.listen({ port: config.PORT, host: config.HOST });
   void indexer.start();
-  const keeper = config.KEEPER_KEY ? new Keeper(db, config, (msg, extra) => app.log.info(extra ?? {}, msg)) : null;
+  const keeper = config.KEEPER_KEY ? new Keeper(db, config, (msg, extra) => app.log.info(extra ?? {}, msg), quoteRate) : null;
   keeper?.start();
   monitor?.start();
   if (!keeper) app.log.info('keeper disabled (no KEEPER_KEY)');

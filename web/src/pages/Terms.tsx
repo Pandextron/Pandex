@@ -8,7 +8,7 @@ function S({ n, title, children }: { n: number; title: string; children: ReactNo
   return (
     <section style={{ marginTop: 22 }}>
       <h2 style={{ font: '600 16px var(--font-display)', letterSpacing: '0.06em', textTransform: 'uppercase', margin: '0 0 8px' }}>
-        <span className="up">{n}.</span> {title}
+        <span className="brand">{n}.</span> {title}
       </h2>
       <div className="muted" style={{ lineHeight: 1.65 }}>{children}</div>
     </section>
@@ -24,7 +24,7 @@ export function Terms() {
   return (
     <div className="shell" style={{ maxWidth: 820 }}>
       <h1 style={{ font: '700 30px var(--font-display)', letterSpacing: '0.04em', textTransform: 'uppercase', margin: '28px 0 4px' }}>
-        Terms of <span className="up">Use</span>
+        Terms of <span className="brand">Use</span>
       </h1>
       {getLang() === 'zh' && (
         <p className="notice" style={{ fontSize: 14 }}>{t('These Terms are provided in English. The English version is the binding version.')}</p>

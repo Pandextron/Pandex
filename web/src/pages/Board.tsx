@@ -54,7 +54,7 @@ export function Board() {
               </div>
               <div className="row" style={{ justifyContent: 'space-between', margin: '16px 0 8px' }}>
                 <span className="mcap">{usd(king.mcapUsd)}</span>
-                <span className="mono up">{t('{p} to graduation', { p: pct(king.progress) })}</span>
+                <span className="mono brand">{t('{p} to graduation', { p: pct(king.progress) })}</span>
               </div>
               <Progress value={king.progress} />
             </Link>
@@ -66,7 +66,7 @@ export function Board() {
 
       {behind > 100 && (
         <div className="facet panel row" role="status" style={{ marginBottom: 14, borderColor: 'var(--red-deep)' }}>
-          <span className="up">●</span>
+          <span className="brand">●</span>
           <span style={{ fontSize: 13 }}>{t('Syncing with TRON… {n} blocks to go (about {m} min). New launches and trades still show up right away.', { n: behind.toLocaleString('en-US'), m: Math.max(1, Math.ceil(behind / 4500)) })}</span>
         </div>
       )}
@@ -81,13 +81,13 @@ export function Board() {
           <button className={'tab' + (status === 'graduated' ? ' on' : '')} onClick={() => setStatus('graduated')}>{t('Graduated')}</button>
         </div>
       </div>
-      {q && <p className="muted">{t('Results for “{q}”', { q })} · <Link to="/" className="up">{t('clear')}</Link></p>}
+      {q && <p className="muted">{t('Results for “{q}”', { q })} · <Link to="/" className="brand">{t('clear')}</Link></p>}
 
       {list.error && !list.data ? (
         <Empty title={t("Can't reach the Pandex API")}>{list.error}</Empty>
       ) : list.data && list.data.items.length === 0 ? (
         <Empty title={status === 'graduated' ? t('No graduated tokens yet') : t('No tokens yet')}>
-          <Link to="/create" className="up">{t('Launch the first one →')}</Link>
+          <Link to="/create" className="brand">{t('Launch the first one →')}</Link>
         </Empty>
       ) : (
         <div className="grid-cards">

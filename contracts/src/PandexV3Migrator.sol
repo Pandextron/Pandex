@@ -7,6 +7,9 @@ import {IV3Factory, IV3Pool, IWTRX, IERC20Min} from "./interfaces/IV3.sol";
 interface ILaunchpadCreatorPot {
     function addCreatorFees(address token) external payable;
     function refundBurn(address token) external payable;
+    function addCreatorFeesToken(address token, uint256 amount) external;
+    function refundBurnToken(address token, uint256 amount) external;
+    function quoteOf(address token) external view returns (address);
 }
 import {PandexMath} from "./lib/PandexMath.sol";
 
@@ -43,11 +46,13 @@ contract PandexV3Migrator is IPandexMigrator {
         address pool;
         address creator;
         uint128 liquidity;
+        address quote; // the pool's other asset: WTRX, or the paired quote token
     }
 
     mapping(address => Position) public positions; // token => locked position
     mapping(address => uint256) public owed; // TRX that could not be pushed
     address private _activePool; // pool allowed to call back during migrate()
+    address private _activeQuote; // the pool's non-launched asset during a callback
     uint256 private _lock = 1;
 
     event Graduated(address indexed token, address indexed pool, uint128 liquidity, uint256 trxUsed, uint256 tokensUsed);
@@ -77,23 +82,44 @@ contract PandexV3Migrator is IPandexMigrator {
     /// @notice Anyone can pre-create the pool to split the heavy pool deployment from graduation
     ///         (TRON caps CPU time per transaction). Harmless: the price is set only at graduation.
     function createPool(address token) external returns (address pool) {
-        pool = factory.getPool(token, address(wtrx), FEE_TIER);
-        if (pool == address(0)) pool = factory.createPool(token, address(wtrx), FEE_TIER);
+        address q = _quoteAsset(token);
+        pool = factory.getPool(token, q, FEE_TIER);
+        if (pool == address(0)) pool = factory.createPool(token, q, FEE_TIER);
+    }
+
+    /// @dev WTRX for TRX curves, otherwise the token's quote (read from the launchpad).
+    function _quoteAsset(address token) internal view returns (address) {
+        address q = ILaunchpadCreatorPot(launchpad).quoteOf(token);
+        return q == address(0) ? address(wtrx) : q;
     }
 
     /// @inheritdoc IPandexMigrator
     function migrate(address token, address creator, uint256 tokenAmount) external payable nonReentrant returns (address pool) {
         require(msg.sender == launchpad, "only launchpad");
-        require(positions[token].pool == address(0), "migrated");
         wtrx.deposit{value: msg.value}();
+        return _migrate(token, creator, tokenAmount, address(wtrx), msg.value);
+    }
 
-        pool = factory.getPool(token, address(wtrx), FEE_TIER);
-        if (pool == address(0)) pool = factory.createPool(token, address(wtrx), FEE_TIER);
+    /// @notice Paired curves: the launchpad has already transferred `quoteAmount` of `quote` and the tokens here.
+    function migrateToken(address token, address creator, uint256 tokenAmount, address quote, uint256 quoteAmount)
+        external
+        nonReentrant
+        returns (address pool)
+    {
+        require(msg.sender == launchpad, "only launchpad");
+        return _migrate(token, creator, tokenAmount, quote, quoteAmount);
+    }
+
+    function _migrate(address token, address creator, uint256 tokenAmount, address q, uint256 qAmount) internal returns (address pool) {
+        require(positions[token].pool == address(0), "migrated");
+        pool = factory.getPool(token, q, FEE_TIER);
+        if (pool == address(0)) pool = factory.createPool(token, q, FEE_TIER);
         _activePool = pool;
+        _activeQuote = q;
 
         bool tokenIs0 = IV3Pool(pool).token0() == token;
-        uint256 amount0 = tokenIs0 ? tokenAmount : msg.value;
-        uint256 amount1 = tokenIs0 ? msg.value : tokenAmount;
+        uint256 amount0 = tokenIs0 ? tokenAmount : qAmount;
+        uint256 amount1 = tokenIs0 ? qAmount : tokenAmount;
         uint160 target = uint160(PandexMath.sqrt(amount1.mulDiv(1 << 192, amount0)));
 
         (uint160 current,,,,,,) = IV3Pool(pool).slot0();
@@ -107,20 +133,20 @@ contract PandexV3Migrator is IPandexMigrator {
         }
 
         (uint160 sqrtP,,,,,,) = IV3Pool(pool).slot0();
-        uint256 bal0 = tokenIs0 ? IERC20Min(token).balanceOf(address(this)) : wtrx.balanceOf(address(this));
-        uint256 bal1 = tokenIs0 ? wtrx.balanceOf(address(this)) : IERC20Min(token).balanceOf(address(this));
+        uint256 bal0 = IERC20Min(tokenIs0 ? token : q).balanceOf(address(this));
+        uint256 bal1 = IERC20Min(tokenIs0 ? q : token).balanceOf(address(this));
         uint128 liquidity = _liquidityForAmounts(sqrtP, bal0, bal1);
         require(liquidity > 0, "no liquidity");
 
         (uint256 used0, uint256 used1) = IV3Pool(pool).mint(address(this), TICK_LOWER, TICK_UPPER, liquidity, abi.encode(token));
         _activePool = address(0);
-        positions[token] = Position({pool: pool, creator: creator, liquidity: liquidity});
+        positions[token] = Position({pool: pool, creator: creator, liquidity: liquidity, quote: q});
 
-        // Dust: leftover tokens are burned, leftover WTRX goes to the treasury.
+        // Dust: leftover tokens are burned, leftover quote goes to the treasury.
         uint256 tokenLeft = IERC20Min(token).balanceOf(address(this));
         if (tokenLeft > 0) require(IERC20Min(token).transfer(BURN_ADDRESS, tokenLeft), "burn dust");
-        uint256 wLeft = wtrx.balanceOf(address(this));
-        if (wLeft > 0) require(wtrx.transfer(treasury, wLeft), "dust");
+        uint256 qLeft = IERC20Min(q).balanceOf(address(this));
+        if (qLeft > 0) _send(q, treasury, qLeft);
 
         emit Graduated(token, pool, liquidity, tokenIs0 ? used1 : used0, tokenIs0 ? used0 : used1);
     }
@@ -137,10 +163,16 @@ contract PandexV3Migrator is IPandexMigrator {
 
         if (tokenFees > 0) require(IERC20Min(token).transfer(BURN_ADDRESS, tokenFees), "burn fees");
         if (trxFees > 0) {
-            wtrx.withdraw(trxFees);
             uint256 toTreasury = trxFees / 2;
-            _payOrOwe(token, treasury, toTreasury);
-            ILaunchpadCreatorPot(launchpad).addCreatorFees{value: trxFees - toTreasury}(token);
+            if (p.quote == address(wtrx) || p.quote == address(0)) {
+                wtrx.withdraw(trxFees);
+                _payOrOwe(token, treasury, toTreasury);
+                ILaunchpadCreatorPot(launchpad).addCreatorFees{value: trxFees - toTreasury}(token);
+            } else {
+                _send(p.quote, treasury, toTreasury);
+                _approve(p.quote, launchpad, trxFees - toTreasury);
+                ILaunchpadCreatorPot(launchpad).addCreatorFeesToken(token, trxFees - toTreasury);
+            }
         }
         emit FeesCollected(token, trxFees, tokenFees);
     }
@@ -149,14 +181,35 @@ contract PandexV3Migrator is IPandexMigrator {
     ///         The price may move at most ~3% per call; unspent TRX goes back to the launchpad's burn vault.
     function buyback(address token) external payable nonReentrant returns (uint256 spent, uint256 burned) {
         require(msg.sender == launchpad, "only launchpad");
+        wtrx.deposit{value: msg.value}();
+        uint256 left;
+        (spent, burned, left) = _buyback(token, msg.value);
+        if (left > 0) {
+            wtrx.withdraw(left);
+            ILaunchpadCreatorPot(launchpad).refundBurn{value: left}(token);
+        }
+    }
+
+    /// @notice Paired tokens: the launchpad has transferred `amount` of the quote token here first.
+    function buybackToken(address token, uint256 amount) external nonReentrant returns (uint256 spent, uint256 burned) {
+        require(msg.sender == launchpad, "only launchpad");
+        uint256 left;
+        (spent, burned, left) = _buyback(token, amount);
+        if (left > 0) {
+            _send(positions[token].quote, launchpad, left);
+            ILaunchpadCreatorPot(launchpad).refundBurnToken(token, left);
+        }
+    }
+
+    function _buyback(address token, uint256 amount) internal returns (uint256 spent, uint256 burned, uint256 left) {
         Position memory p = positions[token];
         require(p.pool != address(0), "not graduated");
-        uint256 wBefore = wtrx.balanceOf(address(this));
+        address q = p.quote == address(0) ? address(wtrx) : p.quote;
+        uint256 qBefore = IERC20Min(q).balanceOf(address(this)) - amount;
         uint256 tBefore = IERC20Min(token).balanceOf(address(this));
-        wtrx.deposit{value: msg.value}();
 
         bool tokenIs0 = IV3Pool(p.pool).token0() == token;
-        bool zeroForOne = !tokenIs0; // paying WTRX
+        bool zeroForOne = !tokenIs0; // paying the quote asset
         (uint160 sqrtP,,,,,,) = IV3Pool(p.pool).slot0();
         uint256 lim = zeroForOne
             ? (uint256(sqrtP) * BUYBACK_SQRT_DEN) / BUYBACK_SQRT_NUM
@@ -165,17 +218,27 @@ contract PandexV3Migrator is IPandexMigrator {
         if (lim >= MAX_SQRT) lim = MAX_SQRT - 1;
 
         _activePool = p.pool;
-        IV3Pool(p.pool).swap(address(this), zeroForOne, int256(msg.value), uint160(lim), abi.encode(token));
+        _activeQuote = q;
+        IV3Pool(p.pool).swap(address(this), zeroForOne, int256(amount), uint160(lim), abi.encode(token));
         _activePool = address(0);
 
         burned = IERC20Min(token).balanceOf(address(this)) - tBefore;
         if (burned > 0) require(IERC20Min(token).transfer(BURN_ADDRESS, burned), "burn");
-        uint256 left = wtrx.balanceOf(address(this)) - wBefore;
-        spent = msg.value - left;
-        if (left > 0) {
-            wtrx.withdraw(left);
-            ILaunchpadCreatorPot(launchpad).refundBurn{value: left}(token);
-        }
+        left = IERC20Min(q).balanceOf(address(this)) - qBefore;
+        spent = amount - left;
+    }
+
+    /// @dev Quote-token transfer verified by balance (tolerates TRC-20s that return nothing).
+    function _send(address t, address to, uint256 amount) internal {
+        if (amount == 0) return;
+        uint256 b0 = IERC20Min(t).balanceOf(to);
+        (bool ok,) = t.call(abi.encodeWithSelector(IERC20Min.transfer.selector, to, amount));
+        require(ok && IERC20Min(t).balanceOf(to) >= b0 + amount, "send");
+    }
+
+    function _approve(address t, address spender, uint256 amount) internal {
+        (bool ok,) = t.call(abi.encodeWithSelector(0x095ea7b3, spender, amount));
+        require(ok, "approve");
     }
 
     function withdraw() external nonReentrant {
@@ -214,8 +277,8 @@ contract PandexV3Migrator is IPandexMigrator {
     function _payPool(address token, uint256 owed0, uint256 owed1) internal {
         address pool = _activePool;
         address t0 = IV3Pool(pool).token0();
-        if (owed0 > 0) require(IERC20Min(t0).transfer(pool, owed0), "pay0");
-        if (owed1 > 0) require(IERC20Min(t0 == token ? address(wtrx) : token).transfer(pool, owed1), "pay1");
+        if (owed0 > 0) _send(t0, pool, owed0);
+        if (owed1 > 0) _send(t0 == token ? _activeQuote : token, pool, owed1);
     }
 
     /// @dev Move an (empty) pool's price to `target` by swapping. Pays at most what the migrator holds.

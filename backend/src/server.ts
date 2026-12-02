@@ -100,7 +100,7 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
   registerShare(app, db, config);
   registerStats(app, db, { launchpad: config.LAUNCHPAD_ADDRESS, trxUsd: config.TRX_USD, createFeeSun: params?.createFeeSun ?? 0, migrationFeeSun: params?.migrationFeeSun ?? 0 });
 
-  type RewardTokenInfo = { symbol: string; address: string; decimals: number; name?: string; logo?: string; group?: string };
+  type RewardTokenInfo = { symbol: string; address: string; decimals: number; name?: string; logo?: string; group?: string; pair?: boolean };
   const fromFile: RewardTokenInfo[] = config.REWARD_TOKENS_FILE ? JSON.parse(fs.readFileSync(config.REWARD_TOKENS_FILE, 'utf8')) : [];
   const fromEnv: RewardTokenInfo[] = config.REWARD_TOKENS.split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
     const [symbol, address, decimals] = x.split(':');
@@ -109,13 +109,22 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
   });
   const rewardTokens: RewardTokenInfo[] = [{ symbol: 'TRX', address: 'TRX', decimals: 6, name: 'TRON', group: 'Native' }];
   for (const t of [...fromFile, ...fromEnv]) if (!rewardTokens.some((x) => x.address === t.address)) rewardTokens.push(t);
-  const rewardSymbol = (addr: unknown) => rewardTokens.find((t) => t.address === addr) ?? (addr ? { symbol: '?', address: String(addr), decimals: 6 } : null);
+  // Quote tokens for paired launches (TRX is always available and listed first by the site).
+  const pairTokens: RewardTokenInfo[] = fromFile.filter((t) => t.pair);
+  for (const x of config.PAIR_TOKENS.split(',').map((v) => v.trim()).filter(Boolean)) {
+    const [symbol, address, decimals] = x.split(':');
+    if (pairTokens.some((p) => p.address === address)) continue;
+    pairTokens.push({ ...(rewardTokens.find((r) => r.address === address) ?? { symbol, address, decimals: Number(decimals ?? 18) }), symbol, address, decimals: Number(decimals ?? 18), pair: true });
+  }
+  const pairInfo = (addr: unknown) => (addr ? pairTokens.find((p) => p.address === addr) ?? { symbol: '?', address: String(addr), decimals: 18 } : null);
+  const rewardSymbol = (addr: unknown) => rewardTokens.find((t) => t.address === addr) ?? pairTokens.find((t) => t.address === addr) ?? (addr ? { symbol: '?', address: String(addr), decimals: 6 } : null);
 
   app.get('/config', async () => ({
     launchpad: config.LAUNCHPAD_ADDRESS,
     trxUsd: config.TRX_USD,
     maxImageBytes: MAX_IMAGE_BYTES,
     rewardTokens,
+    pairTokens,
     zap: config.ZAP_ADDRESS ?? null,
     publicApiUrl: config.PUBLIC_API_URL,
     contracts: { launchpad: config.LAUNCHPAD_ADDRESS, migrator: config.MIGRATOR_ADDRESS ?? null, rewardsVault: config.REWARDS_VAULT_ADDRESS ?? null, zap: config.ZAP_ADDRESS ?? null },
@@ -208,6 +217,8 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
       rewards: Number(r.holder_bps) > 0
         ? { holderBps: r.holder_bps, rewardToken: rewardSymbol(r.reward_token), minHolderBalance: r.min_holder_balance, fundedTrx: r.rewards_funded_trx }
         : null,
+      quote: pairInfo(r.quote),
+      priceQuote: (r.price_quote as number | null) ?? null,
       admin: {
         feeAdmin: (r.fee_admin as string | null) ?? null,
         pendingFeeConfig: r.pending_fee_config ? JSON.parse(String(r.pending_fee_config)) : null,
@@ -328,9 +339,10 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
     const { address } = z.object({ address: addr }).parse(req.params);
     const { limit, before } = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50), before: z.coerce.number().int().optional() }).parse(req.query);
     const rows = db
-      .prepare(`SELECT tx_id, trader, is_buy, trx_amount, token_amount, fee, price_trx, ts FROM trades WHERE token = ? ${before ? 'AND ts < ?' : ''} ORDER BY ts DESC, log_index DESC LIMIT ?`)
+      .prepare(`SELECT tx_id, trader, is_buy, trx_amount, trx_equiv, token_amount, fee, price_trx, ts FROM trades WHERE token = ? ${before ? 'AND ts < ?' : ''} ORDER BY ts DESC, log_index DESC LIMIT ?`)
       .all(...(before ? [address, before, limit] : [address, limit])) as Record<string, unknown>[];
-    const final = rows.map((t) => ({ txId: t.tx_id, trader: t.trader, isBuy: Boolean(t.is_buy), trx: t.trx_amount, tokens: t.token_amount, fee: t.fee, priceTrx: t.price_trx, ts: t.ts, pending: false }));
+    // trx = TRX value (sun); quoteAmount = the raw amount in the pair token for paired tokens
+    const final = rows.map((t) => ({ txId: t.tx_id, trader: t.trader, isBuy: Boolean(t.is_buy), trx: t.trx_equiv ?? t.trx_amount, quoteAmount: t.trx_equiv != null && t.trx_equiv !== t.trx_amount ? t.trx_amount : null, tokens: t.token_amount, fee: t.fee, priceTrx: t.price_trx, ts: t.ts, pending: false }));
     const fresh = before ? [] : pending().trades.filter((t) => t.token === address).reverse()
       .map((t) => ({ txId: t.txId, trader: t.trader, isBuy: t.isBuy, trx: t.trx, tokens: t.tokens, fee: t.fee, priceTrx: t.priceTrx, ts: t.ts, pending: true }));
     return { items: [...fresh, ...final].slice(0, limit) };
@@ -343,12 +355,12 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
     // Integer bucket math (node:sqlite binds JS numbers as REAL, so cast explicitly).
     const rows = db
       .prepare(
-        `WITH b AS (SELECT CAST(ts / ? AS INTEGER) AS bucket, ts, log_index, price_trx, trx_amount FROM trades WHERE token = ?)
+        `WITH b AS (SELECT CAST(ts / ? AS INTEGER) AS bucket, ts, log_index, price_trx, trx_amount, trx_equiv FROM trades WHERE token = ?)
          SELECT bucket * ? AS t,
                 (SELECT price_trx FROM b b2 WHERE b2.bucket = b.bucket ORDER BY ts ASC, log_index ASC LIMIT 1) AS o,
                 MAX(price_trx) AS h, MIN(price_trx) AS l,
                 (SELECT price_trx FROM b b3 WHERE b3.bucket = b.bucket ORDER BY ts DESC, log_index DESC LIMIT 1) AS c,
-                SUM(CAST(trx_amount AS REAL)) / 1e6 AS v
+                SUM(CAST(COALESCE(trx_equiv, trx_amount) AS REAL)) / 1e6 AS v
          FROM b GROUP BY bucket ORDER BY bucket DESC LIMIT ?`,
       )
       .all(ms, address, ms, limit) as Record<string, number>[];

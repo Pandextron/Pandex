@@ -8,7 +8,7 @@ import { Panel } from './ui';
 import { FeeSplit, splitParts } from './FeeSplit';
 import { t } from '../lib/i18n';
 
-export const trxStr = (sun: bigint | number) => (Number(sun) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 4 });
+export const trxStr = (sun: bigint | number, decimals = 6) => (Number(sun) / 10 ** decimals).toLocaleString('en-US', { maximumFractionDigits: 4 });
 
 export function until(ms: number) {
   const s = Math.max(0, Math.round((ms - Date.now()) / 1000));
@@ -63,6 +63,8 @@ export function FeePanel({ token: tk, onChanged }: { token: Token; onChanged: ()
 
   const cfg = tk.feeConfig;
   if (!cfg) return null;
+  const dec = tk.quote?.decimals ?? 6;
+  const u = tk.quote?.symbol ?? 'TRX';
   const isAdmin = !!address && st?.feeAdmin === address;
   const isPendingAdmin = !!address && st?.pendingAdmin === address;
   const renounced = st !== null && st.feeAdmin === null;
@@ -91,15 +93,15 @@ export function FeePanel({ token: tk, onChanged }: { token: Token; onChanged: ()
       )}
 
       <dl className="kv">
-        <dt>{t('Waiting to be paid out')}</dt><dd>{pot === null ? '—' : `${trxStr(pot)} TRX`}</dd>
+        <dt>{t('Waiting to be paid out')}</dt><dd>{pot === null ? '—' : `${trxStr(pot, dec)} ${u}`}</dd>
         <dt>{t('Paid to wallets so far')}</dt><dd>{tk.creatorFeesPaidTrx.toLocaleString('en-US', { maximumFractionDigits: 2 })} TRX</dd>
-        {st && st.burnVault > 0n && <><dt>{t('Saved for burning')}{burnHeld ? t(' (fires in ≤ {d})', { d: until(st.burnSince + st.burnMaxHoldMs) }) : ''}</dt><dd>{trxStr(st.burnVault)} TRX</dd></>}
+        {st && st.burnVault > 0n && <><dt>{t('Saved for burning')}{burnHeld ? t(' (fires in ≤ {d})', { d: until(st.burnSince + st.burnMaxHoldMs) }) : ''}</dt><dd>{trxStr(st.burnVault, dec)} {u}</dd></>}
       </dl>
 
       <button className="btn btn-block" disabled={!connected || busy || !pot} title={!pot ? t('Nothing waiting yet: fees build up as people trade') : t('Anyone can press this. Pandex also does it automatically.')}
         onClick={() => run(t('Paid out'), () => lp.distributeCreatorFees(tk.address))}>{t('Pay out fees now')}</button>
       {st && st.burnVault > 0n && !burnHeld && !(tk.complete && !tk.migrated) && (
-        <button className="btn btn-block" style={{ marginTop: 8 }} disabled={!connected || busy} onClick={() => run(t('Burned'), () => lp.adminCall('burnPending(address)', tk.address))}>🔥 {t('Burn saved TRX now')}</button>
+        <button className="btn btn-block" style={{ marginTop: 8 }} disabled={!connected || busy} onClick={() => run(t('Burned'), () => lp.adminCall('burnPending(address)', tk.address))}>🔥 {t('Burn saved {u} now', { u })}</button>
       )}
       {isPendingAdmin && (
         <button className="btn btn-red btn-block" style={{ marginTop: 8 }} disabled={busy} onClick={() => run(t('You now manage this token'), () => lp.adminCall('acceptFeeAdmin(address)', tk.address))}>

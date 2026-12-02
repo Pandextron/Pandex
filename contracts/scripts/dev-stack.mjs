@@ -48,8 +48,10 @@ await send(owner, await owner.contract(A.PandexRewards.abi, vault.address), 'all
 const vc = await owner.contract(A.PandexRewards.abi, vault.address);
 await send(owner, vc, 'setPayoutTerms', ['T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', (2n * SUN).toString(), (100_000n).toString()]); // TRX: auto at 2 TRX, 0.1 fee
 await send(owner, vc, 'setPayoutTerms', [tusd.address, (2n * SUN).toString(), (100_000n).toString()]);
-const zap = await deploy(owner, A.PandexZap, [factory.address, wtrx.address, pad.address]);
+const zap = await deploy(owner, A.PandexZap, [factory.address, 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', wtrx.address, pad.address]);
 await send(owner, await owner.contract(A.PandexZap.abi, zap.address), 'setRoute', [tusd.address, 3000]);
+// TUSD doubles as a pair token locally: 0.3 TUSD per TRX, so 35k TRX virtual = 10,500 TUSD virtual.
+await send(owner, await owner.contract(A.PandexLaunchpad.abi, pad.address), 'setQuote', [tusd.address, (10_500n * SUN).toString()]);
 
 const out = {
   network: 'local', node: NODE, launchpad: pad.address, startBlock: pad.receipt.blockNumber,

@@ -27,6 +27,8 @@ export interface IndexerOptions {
   /** Launchpad's starting virtual reserves (read from the contract at boot). */
   initialVTrx: bigint;
   initialVToken: bigint;
+  /** TRX value of one whole quote token and its decimals (paired curves); null while unknown. */
+  quoteRate?: (quote: string) => { trxPerWhole: number; decimals: number } | null;
 }
 
 export interface PendingTrade {
@@ -54,6 +56,7 @@ export class Indexer extends EventEmitter {
   private running = false;
   private launchpadHex: string;
   private knownTokens = new Set<string>(); // 20-byte hex
+  private quoteOfToken = new Map<string, string>(); // paired token (base58) => quote (base58)
   /** Not-yet-final blocks between the indexed (solidified) cursor and the chain head. Re-read on every
    *  refresh and never written to the DB, so a replaced block simply disappears on the next refresh. */
   private pending = new Map<number, PendingBlock>();
@@ -64,8 +67,9 @@ export class Indexer extends EventEmitter {
   constructor(private db: DB, private client: TronClient, private opts: IndexerOptions) {
     super();
     this.launchpadHex = toHex20(opts.launchpad);
-    for (const r of db.prepare('SELECT address FROM tokens').all() as { address: string }[]) {
+    for (const r of db.prepare('SELECT address, quote FROM tokens').all() as { address: string; quote: string | null }[]) {
       this.knownTokens.add(toHex20(r.address));
+      if (r.quote) this.quoteOfToken.set(r.address, r.quote);
     }
   }
 
@@ -146,8 +150,9 @@ export class Indexer extends EventEmitter {
             this.emit('event', { type: 'token_created', token: t.token, creator: t.creator, name: t.name, symbol: t.symbol, ts: t.ts, pending: true });
           } else if (ev.name === 'Trade') {
             const vTrx = BigInt(String(a.vTrx)), vToken = BigInt(String(a.vToken));
-            const tr: PendingTrade = { token: toBase58(a.token as string), trader: toBase58(a.trader as string), isBuy: Boolean(a.isBuy),
-              trx: String(a.trxAmount), tokens: String(a.tokenAmount), fee: String(a.fee), priceTrx: priceTrx(vTrx, vToken),
+            const ptok = toBase58(a.token as string);
+            const tr: PendingTrade = { token: ptok, trader: toBase58(a.trader as string), isBuy: Boolean(a.isBuy),
+              trx: this.trxEquiv(ptok, BigInt(String(a.trxAmount))).toString(), tokens: String(a.tokenAmount), fee: String(a.fee), priceTrx: this.priceFor(ptok, vTrx, vToken).priceTrx,
               vToken: vToken.toString(), ts: info.blockTimeStamp, txId: info.id, block: b, logIndex: i };
             pb.trades.push(tr);
             this.emit('event', { type: 'trade', token: tr.token, trader: tr.trader, isBuy: tr.isBuy, trx: tr.trx, tokens: tr.tokens, price: tr.priceTrx, ts: tr.ts, txId: tr.txId, pending: true });
@@ -162,6 +167,30 @@ export class Indexer extends EventEmitter {
   pendingView(): { tokens: PendingToken[]; trades: PendingTrade[] } {
     const blocks = [...this.pending.entries()].filter(([b]) => b > this.cursor).sort((x, y) => x[0] - y[0]);
     return { tokens: blocks.flatMap(([, p]) => p.tokens), trades: blocks.flatMap(([, p]) => p.trades) };
+  }
+
+  /** Price of a token in TRX (and in its quote token when paired) from virtual reserves. */
+  priceFor(token: string, vQ: bigint, vToken: bigint): { priceTrx: number; priceQuote: number | null } {
+    const q = this.quoteOfToken.get(token);
+    if (!q) return { priceTrx: priceTrx(vQ, vToken), priceQuote: null };
+    const r = this.opts.quoteRate?.(q);
+    const dec = r?.decimals ?? 18;
+    if (vToken === 0n) return { priceTrx: 0, priceQuote: 0 };
+    const pq = Number((vQ * E18 * 1_000_000_000_000n) / vToken) / 1e12 / 10 ** dec;
+    return { priceTrx: pq * (r?.trxPerWhole ?? 0), priceQuote: pq };
+  }
+
+  /** TRX value (sun) of a raw amount of the token's curve asset. */
+  trxEquiv(token: string, raw: bigint): bigint {
+    const q = this.quoteOfToken.get(token);
+    if (!q) return raw;
+    const r = this.opts.quoteRate?.(q);
+    if (!r || !r.trxPerWhole) return 0n;
+    return BigInt(Math.round((Number(raw) / 10 ** r.decimals) * r.trxPerWhole * SUN));
+  }
+
+  quoteOf(token: string): string | null {
+    return this.quoteOfToken.get(token) ?? null;
   }
 
   /** Bonding-curve progress implied by a virtual token reserve. */
@@ -230,7 +259,9 @@ export class Indexer extends EventEmitter {
         const fee = BigInt(String(a.fee));
         const vTrx = BigInt(String(a.vTrx));
         const vToken = BigInt(String(a.vToken));
-        const price = priceTrx(vTrx, vToken);
+        const { priceTrx: price, priceQuote } = this.priceFor(token, vTrx, vToken);
+        const trxEq = this.trxEquiv(token, trxAmount);
+        const feeEq = this.trxEquiv(token, fee);
         const row = db.prepare('SELECT sold, real_trx FROM tokens WHERE address = ?').get(token) as { sold: string; real_trx: string } | undefined;
         if (!row) return null;
         const sold = isBuy ? BigInt(row.sold) + tokenAmount : BigInt(row.sold) - tokenAmount;
@@ -239,16 +270,26 @@ export class Indexer extends EventEmitter {
         const progress = Number((sold * 1_000_000n) / CURVE_SUPPLY) / 1_000_000;
         const res = db
           .prepare(
-            `INSERT OR IGNORE INTO trades(tx_id, log_index, token, trader, is_buy, trx_amount, token_amount, fee, price_trx, block, ts)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT OR IGNORE INTO trades(tx_id, log_index, token, trader, is_buy, trx_amount, token_amount, fee, price_trx, block, ts, trx_equiv, fee_equiv)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(ctx.txId, ctx.logIndex, token, trader, isBuy ? 1 : 0, trxAmount.toString(), tokenAmount.toString(), fee.toString(), price, ctx.block, ctx.ts);
+          .run(ctx.txId, ctx.logIndex, token, trader, isBuy ? 1 : 0, trxAmount.toString(), tokenAmount.toString(), fee.toString(), price, ctx.block, ctx.ts, trxEq.toString(), feeEq.toString());
         if (res.changes === 0) return null; // already indexed
         db.prepare(
-          `UPDATE tokens SET v_trx = ?, v_token = ?, sold = ?, real_trx = ?, price_trx = ?, mcap_trx = ?, progress = ?,
+          `UPDATE tokens SET v_trx = ?, v_token = ?, sold = ?, real_trx = ?, price_trx = ?, price_quote = ?, mcap_trx = ?, progress = ?,
              volume_trx = volume_trx + ?, trades = trades + 1, last_trade_at = ? WHERE address = ?`,
-        ).run(vTrx.toString(), vToken.toString(), sold.toString(), (realTrx < 0n ? 0n : realTrx).toString(), price, price * TOTAL_SUPPLY_TOKENS, progress, Number(trxAmount) / SUN, ctx.ts, token);
-        return { type: 'trade', token, trader, isBuy, trx: trxAmount.toString(), tokens: tokenAmount.toString(), price, progress, ts: ctx.ts, txId: ctx.txId };
+        ).run(vTrx.toString(), vToken.toString(), sold.toString(), (realTrx < 0n ? 0n : realTrx).toString(), price, priceQuote, price * TOTAL_SUPPLY_TOKENS, progress, Number(trxEq) / SUN, ctx.ts, token);
+        return { type: 'trade', token, trader, isBuy, trx: trxEq.toString(), tokens: tokenAmount.toString(), price, progress, ts: ctx.ts, txId: ctx.txId };
+      }
+      case 'TokenPaired': {
+        const token = toBase58(a.token as string);
+        const quote = toBase58(a.quote as string);
+        this.quoteOfToken.set(token, quote);
+        const v0 = BigInt(String(a.virtualQuote));
+        const { priceTrx: p0, priceQuote } = this.priceFor(token, v0, this.opts.initialVToken);
+        db.prepare('UPDATE tokens SET quote = ?, v_trx = ?, price_trx = ?, price_quote = ?, mcap_trx = ? WHERE address = ?')
+          .run(quote, v0.toString(), p0, priceQuote, p0 * TOTAL_SUPPLY_TOKENS, token);
+        return { type: 'token_paired', token, quote, ts: ctx.ts };
       }
       case 'FeeConfigSet': {
         const token = toBase58(a.token as string);
@@ -284,7 +325,7 @@ export class Indexer extends EventEmitter {
       }
       case 'HolderRewardsFunded': {
         const token = toBase58(a.token as string);
-        db.prepare('UPDATE tokens SET rewards_funded_trx = rewards_funded_trx + ? WHERE address = ?').run(Number(BigInt(String(a.trx))) / SUN, token);
+        db.prepare('UPDATE tokens SET rewards_funded_trx = rewards_funded_trx + ? WHERE address = ?').run(Number(this.trxEquiv(token, BigInt(String(a.trx)))) / SUN, token);
         return { type: 'rewards_funded', token, trx: String(a.trx), ts: ctx.ts };
       }
       case 'BuybackBurn': {
@@ -297,7 +338,7 @@ export class Indexer extends EventEmitter {
       }
       case 'CreatorFeePaid': {
         const token = toBase58(a.token as string);
-        db.prepare('UPDATE tokens SET creator_fees_paid_trx = creator_fees_paid_trx + ? WHERE address = ?').run(Number(BigInt(String(a.amount))) / SUN, token);
+        db.prepare('UPDATE tokens SET creator_fees_paid_trx = creator_fees_paid_trx + ? WHERE address = ?').run(Number(this.trxEquiv(token, BigInt(String(a.amount)))) / SUN, token);
         return null;
       }
       case 'CurveComplete': {

@@ -61,14 +61,15 @@ export function useLaunchpad() {
 
   /** Read-only quote straight from the contract (no wallet needed). */
   const quoteBuy = useCallback(
-    async (token: string, trxIn: number) => {
+    /** trxIn: TRX as a number, or a raw amount (bigint) of the curve asset (pair token for paired tokens). */
+    async (token: string, trxIn: number | bigint) => {
       const r = await tw.transactionBuilder.triggerConstantContract(
         config.launchpad,
         'quoteBuy(address,uint256)',
         {},
         [
           { type: 'address', value: token },
-          { type: 'uint256', value: Math.floor(trxIn * SUN) },
+          { type: 'uint256', value: typeof trxIn === 'bigint' ? trxIn.toString() : Math.floor(trxIn * SUN) },
         ],
         config.launchpad,
       );
@@ -360,7 +361,86 @@ export function useLaunchpad() {
     [read],
   );
 
+  // ---------------------------------------------------------------- pairing
+  /** Make sure `spender` may pull `amount` of `token` from the wallet (one approval, max amount). */
+  const ensureAllowance = useCallback(
+    async (token: string, spender: string, amount: bigint, onStep?: (s: string) => void) => {
+      if (!address) throw new Error(t('Connect a wallet first'));
+      const cur = BigInt('0x' + ((await read(token, 'allowance(address,address)', [{ type: 'address', value: address }, { type: 'address', value: spender }], address)) || '0'));
+      if (cur >= amount) return;
+      onStep?.(t('Approve the token in your wallet (one time)…'));
+      const id = await callOn(token, 'approve(address,uint256)', [{ type: 'address', value: spender }, { type: 'uint256', value: (2n ** 256n - 1n).toString() }]);
+      await waitTx(id);
+    },
+    [address, callOn, read, waitTx],
+  );
+
+  /** Launch paired with `quote` (SUN, JST…). Launch fee in TRX; optional first buy of `quoteIn` raw quote units. */
+  const createTokenPaired = useCallback(
+    async (name: string, symbol: string, metadataHash: string, createFeeTrx: number, quote: string, quoteIn: bigint, fees: FeeRouting, lockFees: boolean, onStep?: (s: string) => void) => {
+      validateFeeRouting(fees);
+      if (quoteIn > 0n) await ensureAllowance(quote, config.launchpad, quoteIn, onStep);
+      return call(
+        'createTokenPaired(string,string,bytes32,address[],uint16[],uint16,uint16,uint256,address,uint256,uint256,uint256,bool)',
+        [
+          { type: 'string', value: name },
+          { type: 'string', value: symbol },
+          { type: 'bytes32', value: metadataHash },
+          { type: 'address[]', value: fees.recipients.map((r) => r.address) },
+          { type: 'uint16[]', value: fees.recipients.map((r) => r.bps) },
+          { type: 'uint16', value: fees.burnBps },
+          { type: 'uint16', value: fees.holderBps ?? 0 },
+          { type: 'uint256', value: (BigInt(Math.floor(fees.minHolderTokens ?? 0)) * 10n ** 18n).toString() },
+          { type: 'address', value: quote },
+          { type: 'uint256', value: quoteIn.toString() },
+          { type: 'uint256', value: 0 },
+          { type: 'uint256', value: deadline() },
+          { type: 'bool', value: lockFees },
+        ],
+        Math.floor(createFeeTrx * SUN),
+      );
+    },
+    [call, ensureAllowance],
+  );
+
+  /** Buy a paired token with its quote token (raw units). */
+  const buyWithQuote = useCallback(
+    async (token: string, quote: string, quoteIn: bigint, minTokensOut: bigint, onStep?: (s: string) => void) => {
+      await ensureAllowance(quote, config.launchpad, quoteIn, onStep);
+      onStep?.(t('Confirm the buy in your wallet…'));
+      return call('buyWithQuote(address,uint256,uint256,uint256)', [
+        { type: 'address', value: token },
+        { type: 'uint256', value: quoteIn.toString() },
+        { type: 'uint256', value: minTokensOut.toString() },
+        { type: 'uint256', value: deadline() },
+      ]);
+    },
+    [call, ensureAllowance],
+  );
+
+  /** Buy a paired token with TRX: the zap swaps TRX to the pair token on SunSwap in the same transaction. */
+  const buyPairedWithTrx = useCallback(
+    (zap: string, token: string, trxIn: number, minQuote: bigint, minTokensOut: bigint) =>
+      callOn(zap, 'buyPairedWithTRX(address,uint256,uint256,uint256)', [
+        { type: 'address', value: token },
+        { type: 'uint256', value: minQuote.toString() },
+        { type: 'uint256', value: minTokensOut.toString() },
+        { type: 'uint256', value: deadline() },
+      ], Math.floor(trxIn * SUN)),
+    [callOn],
+  );
+
+  /** Spot quote through the zap's SunSwap route: TRX -> token (fromTrx) or token -> TRX. Raw units. */
+  const zapQuote = useCallback(
+    async (zap: string, token: string, amountIn: bigint, fromTrx: boolean) => {
+      const h = await read(zap, fromTrx ? 'quoteTrxToToken(address,uint256)' : 'quoteTokenToTrx(address,uint256)', [{ type: 'address', value: token }, { type: 'uint256', value: amountIn.toString() }]);
+      return BigInt('0x' + (h || '0'));
+    },
+    [read],
+  );
+
   return {
+    createTokenPaired, buyWithQuote, buyPairedWithTrx, zapQuote, ensureAllowance,
     quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, tokenBalance, trxBalance, waitTx, claimable, claimRewards, creatorPot, tw,
     adminState, proposeFeeConfig, adminCall, estimateFee, payoutTerms, buyWithToken, zapSpotTrx, read,
   };

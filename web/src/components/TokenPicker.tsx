@@ -32,3 +32,27 @@ export function TokenPicker({ tokens, value, onChange }: { tokens: RewardTokenIn
     </div>
   );
 }
+
+/** "Trade against" choice for a new launch: TRX (default) or an allowlisted pair token, as big logo cards. */
+export function PairPicker({ pairs, value, onChange }: { pairs: RewardTokenInfo[]; value: string; onChange: (address: string) => void }) {
+  const all: (RewardTokenInfo & { hint: string })[] = [
+    { symbol: 'TRX', address: 'TRX', decimals: 6, name: 'TRON', hint: t('Default · lowest network fees') },
+    ...pairs.map((p) => ({ ...p, hint: t('Price, fees and rewards in {s}', { s: p.symbol }) })),
+  ];
+  return (
+    <div className="pair-grid" role="radiogroup" aria-label={t('Trading pair')}>
+      {all.map((p) => (
+        <button key={p.address} type="button" role="radio" aria-checked={value === p.address} aria-label={`Pair with ${p.symbol}`}
+          className={'pair-card' + (value === p.address ? ' on' : '')} onClick={() => onChange(p.address)}>
+          {p.address === 'TRX' ? <span className="tok-badge trx" style={{ width: 40, height: 40, fontSize: 15 }}>TRX</span> : <TokenLogo tok={p} size={40} />}
+          <span className="pair-text">
+            <b>{p.symbol}</b>
+            <small>{p.name ?? p.symbol}</small>
+            <em>{p.hint}</em>
+          </span>
+          {value === p.address && <span className="pair-check" aria-hidden>✓</span>}
+        </button>
+      ))}
+    </div>
+  );
+}

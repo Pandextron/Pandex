@@ -55,3 +55,19 @@ export function pct(n: number, digits = 1): string {
 const NET = (import.meta.env.VITE_NETWORK as string | undefined) ?? 'Mainnet';
 export const tronscan = (path: string) =>
   `https://${NET === 'Nile' ? 'nile.' : NET === 'Shasta' ? 'shasta.' : ''}tronscan.org/#/${path}`;
+
+/** Raw token amount (e.g. 18-decimal SUN) to a short human number. */
+export function assetAmount(raw: string | bigint | number | null | undefined, decimals = 6, digits = 2): string {
+  if (raw === null || raw === undefined) return '—';
+  const v = Number(BigInt(String(raw))) / 10 ** decimals;
+  if (v >= 1e9) return (v / 1e9).toFixed(2) + 'B';
+  if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
+  if (v >= 1e4) return (v / 1e3).toFixed(1) + 'K';
+  return v.toLocaleString('en-US', { maximumFractionDigits: v < 1 ? 4 : digits });
+}
+
+/** Parse a decimal string into raw units. */
+export function toRaw(amount: string, decimals: number): bigint {
+  const [i, f = ''] = (amount || '0').split('.');
+  return BigInt(i || '0') * 10n ** BigInt(decimals) + BigInt((f + '0'.repeat(decimals)).slice(0, decimals) || '0');
+}

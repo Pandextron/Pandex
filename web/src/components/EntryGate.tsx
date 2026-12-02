@@ -33,7 +33,7 @@ export function EntryGate({ children }: { children: ReactNode }) {
           </label>
           <label className="row" style={{ alignItems: 'flex-start', gap: 10, fontSize: 13, margin: '14px 0', cursor: 'pointer' }}>
             <input type="checkbox" checked={b} onChange={(e) => setB(e.target.checked)} style={{ accentColor: 'var(--red)', marginTop: 3 }} />
-            <span>{t('I have read and accept the')} <Link to="/terms" className="up">{t('Terms of Use')}</Link>{t(', including that holder rewards are discretionary, not guaranteed, and not income or a return on investment.')}</span>
+            <span>{t('I have read and accept the')} <Link to="/terms" className="brand">{t('Terms of Use')}</Link>{t(', including that holder rewards are discretionary, not guaranteed, and not income or a return on investment.')}</span>
           </label>
           <button className="btn btn-red btn-block" disabled={!a || !b} onClick={() => { try { localStorage.setItem(KEY, 'yes'); } catch { /* session only */ } setOk(true); }}>
             {t('Enter Pandex')}

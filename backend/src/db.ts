@@ -114,9 +114,12 @@ export function openDb(file: string): DB {
   db.exec(SCHEMA);
   // Additive migrations for databases created by earlier versions.
   const cols = new Set((db.prepare('PRAGMA table_info(tokens)').all() as { name: string }[]).map((c) => c.name));
-  for (const [name, type] of [['completed_at', 'INTEGER'], ['migrated_at', 'INTEGER'], ['fee_admin', 'TEXT'], ['pending_fee_config', 'TEXT'], ['manual_burn', 'INTEGER NOT NULL DEFAULT 0']]) {
+  for (const [name, type] of [['completed_at', 'INTEGER'], ['migrated_at', 'INTEGER'], ['fee_admin', 'TEXT'], ['pending_fee_config', 'TEXT'], ['manual_burn', 'INTEGER NOT NULL DEFAULT 0'], ['quote', 'TEXT'], ['price_quote', 'REAL']]) {
     if (!cols.has(name)) db.exec(`ALTER TABLE tokens ADD COLUMN ${name} ${type}`);
   }
+  // Paired tokens trade in a quote token: keep the TRX value of each trade (and its fee) at trade time.
+  const tcols = new Set((db.prepare('PRAGMA table_info(trades)').all() as { name: string }[]).map((c) => c.name));
+  for (const name of ['trx_equiv', 'fee_equiv']) if (!tcols.has(name)) db.exec(`ALTER TABLE trades ADD COLUMN ${name} TEXT`);
   db.exec('CREATE INDEX IF NOT EXISTS trades_ts ON trades(ts)');
   return db;
 }
