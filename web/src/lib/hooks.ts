@@ -1,3 +1,4 @@
+import { getLang } from './i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { config } from '../config';
 
@@ -78,12 +79,19 @@ export function useLiveFeed(onEvent?: (e: LiveEvent) => void) {
 
 /** "Red means up" (CN) or green-up (global) color convention, remembered per browser. */
 export function useColorMode() {
+  // Default follows the language (Chinese: red = up, otherwise green = up) until the visitor picks one.
   const [mode, setMode] = useState<'cn' | 'global'>(() => {
-    try { return (localStorage.getItem('pandex.colors') as 'cn' | 'global') || 'cn'; } catch { return 'cn'; }
+    try {
+      const saved = localStorage.getItem('pandex.colors') as 'cn' | 'global' | null;
+      if (saved) return saved;
+    } catch { /* storage unavailable */ }
+    return getLang() === 'zh' ? 'cn' : 'global';
   });
-  useEffect(() => {
-    document.documentElement.dataset.colors = mode;
-    try { localStorage.setItem('pandex.colors', mode); } catch { /* ignore */ }
-  }, [mode]);
-  return { mode, toggle: () => setMode((m) => (m === 'cn' ? 'global' : 'cn')) };
+  useEffect(() => { document.documentElement.dataset.colors = mode; }, [mode]);
+  const toggle = () => setMode((m) => {
+    const next = m === 'cn' ? 'global' : 'cn';
+    try { localStorage.setItem('pandex.colors', next); } catch { /* ignore */ }
+    return next;
+  });
+  return { mode, toggle };
 }
