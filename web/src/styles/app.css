@@ -322,7 +322,7 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .pair-tab.on { color: var(--text); border-color: var(--red); box-shadow: 0 0 0 1px var(--red) inset; background: var(--red-wash); }
 .pair-tab.locked { cursor: not-allowed; opacity: 0.75; }
 .soon { margin-left: 6px; padding: 1px 5px; font-size: 9px; letter-spacing: 0.1em; color: #111; background: #ffd24a; vertical-align: 1px; }
-.pair-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.pair-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 @media (max-width: 900px) { .pair-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .pair-card { position: relative; display: flex; gap: 10px; align-items: center; text-align: left; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--text); cursor: pointer; min-width: 0; }
 .pair-card:hover:not(.off) { border-color: var(--muted); }

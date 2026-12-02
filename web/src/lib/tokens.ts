@@ -15,6 +15,7 @@ export function logoFor(symbol: string, remote?: string): string | undefined {
 /** Trading pairs we offer, in display order. Ones the current network's launchpad has not enabled show as unavailable. */
 export const PLANNED_PAIRS: { symbol: string; name: string }[] = [
   { symbol: 'TRX', name: 'TRON' },
+  { symbol: 'USDT', name: 'Tether USD' },
   { symbol: 'SUN', name: 'SUN' },
   { symbol: 'JST', name: 'JUST' },
   { symbol: 'HTX', name: 'HTX' },

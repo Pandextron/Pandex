@@ -5,7 +5,8 @@
     "address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
     "decimals": 6,
     "logo": "https://static.tronscan.org/production/logo/usdtlogo.png",
-    "group": "Stablecoins"
+    "group": "Stablecoins",
+    "pair": true
   },
   {
     "symbol": "SUN",

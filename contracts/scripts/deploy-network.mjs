@@ -25,7 +25,7 @@ const NETWORKS = {
     // Nile tokens with SunSwap V3 WTRX pools (tier with the most liquidity, checked 2026-11-29)
     rewardTokens: [['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 500], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 3000]], // USDT, SUN
     zapRoutes: [['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 500], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 3000]], // pay with USDT; SUN route for paired buys
-    pairTokens: ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt'], // SUN on Nile (route above)
+    pairTokens: ['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 'TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt'], // USDT, SUN on Nile (routes above)
     // Automatic payout terms [reward token ('' = TRX), min payout, fee per payout] in raw units (fee <= 10% of min)
     payoutTerms: [['', 20_000_000n, 1_500_000n], ['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 30_000_000n, 3_000_000n], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 1000n * E18, 60n * E18]],
   },
@@ -47,7 +47,9 @@ const NETWORKS = {
     ],
     zapRoutes: [['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 500]],
     zapRoutesV2: ['TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', 'TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', 'TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6'], // SUN, JST, HTX (pair buys with TRX)
-    pairTokens: ['TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', 'TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', 'TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6'], // SUN, JST, HTX
+    // USDT (V3 0.05% ~$45M) is the only stablecoin with real depth; checked 2026-12-02: USD1 ~$41k, USDC/USDD/TUSD < $10k,
+    // bridged BTC/WBTC/ETH/DOGE < $2k each, no XAUT pool. Pair tokens need depth for TRX buys and graduation.
+    pairTokens: ['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 'TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', 'TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', 'TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6'], // USDT, SUN, JST, HTX
     payoutTerms: [], // set explicitly before mainnet
   },
 };
