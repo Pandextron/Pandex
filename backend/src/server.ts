@@ -49,7 +49,7 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
       reply.header('access-control-allow-private-network', 'true');
     }
   });
-  await app.register(cors, { origin: origins, methods: ['GET', 'POST'], allowedHeaders: ['content-type', 'authorization'] });
+  await app.register(cors, { origin: origins, methods: ['GET', 'POST'], allowedHeaders: ['content-type', 'authorization', 'x-stats-key'] });
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
   await app.register(multipart, { limits: { fileSize: MAX_IMAGE_BYTES, files: 1, fields: 10, fieldSize: 2_000 } });
   await app.register(websocket, { options: { maxPayload: 1024 } });
@@ -98,7 +98,7 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
   });
 
   registerShare(app, db, config);
-  registerStats(app, db, { launchpad: config.LAUNCHPAD_ADDRESS, trxUsd: config.TRX_USD, createFeeSun: params?.createFeeSun ?? 0, migrationFeeSun: params?.migrationFeeSun ?? 0 });
+  registerStats(app, db, { key: config.STATS_KEY, launchpad: config.LAUNCHPAD_ADDRESS, trxUsd: config.TRX_USD, createFeeSun: params?.createFeeSun ?? 0, migrationFeeSun: params?.migrationFeeSun ?? 0 });
 
   type RewardTokenInfo = { symbol: string; address: string; decimals: number; name?: string; logo?: string; group?: string; pair?: boolean };
   const fromFile: RewardTokenInfo[] = config.REWARD_TOKENS_FILE ? JSON.parse(fs.readFileSync(config.REWARD_TOKENS_FILE, 'utf8')) : [];

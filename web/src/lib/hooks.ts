@@ -88,10 +88,11 @@ export function useColorMode() {
     return getLang() === 'zh' ? 'cn' : 'global';
   });
   useEffect(() => { document.documentElement.dataset.colors = mode; }, [mode]);
-  const toggle = () => setMode((m) => {
-    const next = m === 'cn' ? 'global' : 'cn';
+  const toggle = () => {
+    const next = mode === 'cn' ? 'global' : 'cn';
     try { localStorage.setItem('pandex.colors.v2', next); } catch { /* ignore */ }
-    return next;
-  });
+    document.documentElement.dataset.colors = next; // before children re-read the CSS colors
+    setMode(next);
+  };
   return { mode, toggle };
 }

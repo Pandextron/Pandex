@@ -5,7 +5,7 @@ import { useWallet } from '@tronweb3/tronwallet-adapter-react-hooks';
 import { api } from '../lib/api';
 import { useQuery } from '../lib/hooks';
 import { useSession } from '../wallet/session';
-import { FeeSplit, splitParts } from '../components/FeeSplit';
+import { Donut, SPLIT_COLORS, splitParts } from '../components/FeeSplit';
 import { PairPicker, TokenLogo, TokenPicker } from '../components/TokenPicker';
 import { useLaunchpad, validateFeeRouting, type FeeRouting } from '../wallet/launchpad';
 import { Panel } from '../components/ui';
@@ -15,7 +15,6 @@ import { t } from '../lib/i18n';
 
 const CREATE_FEE_TRX = 20;
 const MAX_IMAGE = 1_000_000;
-const COLORS = ['#ff2338', '#ff6b7a', '#ffa3ad'];
 
 type Step = 'idle' | 'signin' | 'upload' | 'sign' | 'confirm' | 'done';
 
@@ -35,7 +34,7 @@ export function Create() {
   const [twitter, setTwitter] = useState('');
   const [telegram, setTelegram] = useState('');
   const [initialBuy, setInitialBuy] = useState('');
-  const [recipients, setRecipients] = useState<{ address: string; pct: string; label?: string }[]>([]);
+  const [recipients, setRecipients] = useState<{ address: string; pct: string; label?: string }[]>([{ address: '', pct: '100', label: '' }]);
   const [burnPct, setBurnPct] = useState(0);
   const [holderPct, setHolderPct] = useState(0);
   const [rewardToken, setRewardToken] = useState('TRX');
@@ -91,16 +90,27 @@ export function Create() {
   }, [step]);
   const [error, setError] = useState<string | null>(null);
 
-  // Creator share split: wallets + burn. Default (no wallets) = 100% to you, minus burn.
-  const routing: FeeRouting = useMemo(() => {
-    const extra = { burnBps: Math.round(burnPct * 100), holderBps: Math.round(holderPct * 100), rewardToken, minHolderTokens: Number(minHolder) || 0 };
-    if (recipients.length === 0) return { recipients: [], ...extra };
-    return { recipients: recipients.map((r) => ({ address: r.address.trim(), bps: Math.round(Number(r.pct) * 100) })), ...extra };
-  }, [recipients, burnPct, holderPct, rewardToken, minHolder]);
+  // The first wallet defaults to the connected one until the creator types another address.
+  useEffect(() => {
+    if (address) setRecipients((rs) => (rs[0] && !rs[0].address ? [{ ...rs[0], address }, ...rs.slice(1)] : rs));
+  }, [address]);
+  // Creator share split: wallets (shares above 0), burn and holders; must add up to 100%.
+  const routing: FeeRouting = useMemo(() => ({
+    recipients: recipients.filter((r) => Number(r.pct) > 0).map((r) => ({ address: r.address.trim(), bps: Math.round(Number(r.pct) * 100) })),
+    burnBps: Math.round(burnPct * 100), holderBps: Math.round(holderPct * 100), rewardToken, minHolderTokens: Number(minHolder) || 0,
+  }), [recipients, burnPct, holderPct, rewardToken, minHolder]);
   const routingError = useMemo(() => {
     try { validateFeeRouting(routing); return null; } catch (e) { return (e as Error).message; }
   }, [routing]);
   const walletsTotal = recipients.reduce((s, r) => s + (Number(r.pct) || 0), 0);
+  const allocated = Math.round((walletsTotal + burnPct + holderPct) * 100) / 100;
+  const unallocated = Math.round((100 - allocated) * 100) / 100;
+  const allocParts = splitParts(
+    recipients.map((r, i) => ({ address: r.address, bps: Math.round((Number(r.pct) || 0) * 100), label: r.label?.trim() || (i === 0 ? t('Creator wallet') : undefined) })),
+    holderPct * 100, burnPct * 100,
+    { me: address, rewardSymbol: pairInfo ? unit : rewardTokens.find((x) => x.address === rewardToken)?.symbol },
+  ).filter((p) => p.pct > 0);
+  const resetAlloc = () => { setRecipients([{ address: address ?? '', pct: '100', label: '' }]); setBurnPct(0); setHolderPct(0); };
 
   const onFile = (f: File | undefined) => {
     setError(null);
@@ -115,6 +125,7 @@ export function Create() {
     !file ? t('Add an image') :
     !name.trim() ? t('Add a name') :
     !/^[A-Za-z0-9$._-]{1,10}$/.test(symbol) ? t('Ticker: 1-10 letters/digits') :
+    allocated !== 100 ? t('Total allocation must be 100%') :
     holderPct > 0 && !pledge ? t('Confirm the holder-rewards rules') :
     routingError;
 
@@ -163,7 +174,7 @@ export function Create() {
       setStep('done');
       if (ev) {
         const tokenAddr = TronWeb.address.fromHex('41' + ev.topics[1].slice(24));
-        const labels = recipients.filter((r) => r.address.trim() && (r.label ?? '').trim()).map((r) => ({ address: r.address.trim(), label: (r.label ?? '').trim() }));
+        const labels = recipients.filter((r) => Number(r.pct) > 0 && r.address.trim() && (r.label ?? '').trim()).map((r) => ({ address: r.address.trim(), label: (r.label ?? '').trim() }));
         if (labels.length && token) void api.saveLabelsWhenIndexed(token, tokenAddr, labels).catch(() => { /* labels can be set later on the Manage page */ });
         nav(`/t/${tokenAddr}`);
       }
@@ -225,7 +236,7 @@ export function Create() {
       </Panel>
 
       <div style={{ height: 16 }} />
-      {pairTokens.length > 0 && (
+      {(
         <>
           <Panel title={t('Trading pair')} right={<span className="chip">{t('What your token trades against')}</span>}>
             <PairPicker pairs={pairTokens} value={pair} onChange={(a) => { setPair(a); setInitialBuy(''); }} />
@@ -239,48 +250,57 @@ export function Create() {
         </>
       )}
       <Panel title={t('Creator fees')} right={<span className="chip">{t('0.5% of every trade')}</span>}>
-        <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>{t('Choose where your creator share goes: your wallet, a marketing or team wallet, buyback & burn, holders. You stay the fee manager: you can change it later (24-hour public delay), hand it to a new team, or lock it.')}</p>
-        <FeeSplit parts={splitParts(
-          recipients.length === 0
-            ? [{ address: address ?? '', bps: Math.max(0, 100 - burnPct - holderPct) * 100 }]
-            : recipients.map((r) => ({ address: r.address, bps: Math.round((Number(r.pct) || 0) * 100) })),
-          holderPct * 100, burnPct * 100,
-          { me: address, rewardSymbol: pairInfo ? unit : rewardTokens.find((x) => x.address === rewardToken)?.symbol, labels: Object.fromEntries(recipients.filter((r) => r.label).map((r) => [r.address, r.label!])) },
-        ).filter((p) => p.pct > 0 || p.kind === 'wallet')} />
-        <div style={{ height: 14 }} />
-        {recipients.length === 0 ? (
-          <div className="muted" style={{ fontSize: 13 }}>{t('Your wallet gets the rest. Add wallets to split it (e.g. marketing, team).')}</div>
-        ) : (
-          recipients.map((r, i) => (
-            <div key={i} className="row" style={{ marginBottom: 8 }}>
-              <span className="swatch" style={{ background: COLORS[i] }} />
-              <input className="input" style={{ width: 130 }} maxLength={24} placeholder={t('Label, e.g. Marketing')} value={r.label ?? ''} onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} aria-label={`Wallet ${i + 1} label`} />
-              <input className="input mono" style={{ flex: 1 }} value={r.address} placeholder={t('T… wallet address')} onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, address: e.target.value } : x)))} />
-              <input className="input mono" style={{ width: 80 }} value={r.pct} inputMode="decimal" onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, pct: e.target.value.replace(/[^0-9.]/g, '') } : x)))} />
-              <span className="muted">%</span>
-              <button className="btn btn-sm btn-ghost" onClick={() => setRecipients(recipients.filter((_, j) => j !== i))} aria-label="Remove">✕</button>
+        <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>{t('Split your creator share between wallets (you, marketing, team), buyback & burn and holder rewards. It must add up to 100%. You can change it later with a 24-hour public delay, or lock it forever.')}</p>
+        <div className="alloc">
+          <div className="alloc-chart">
+            <Donut parts={[...allocParts, ...(unallocated > 0 ? [{ kind: 'empty' as const, label: t('Unallocated'), pct: unallocated, color: SPLIT_COLORS.empty }] : [])]} center={`${allocated}%`} />
+            <ul className="alloc-legend">
+              {allocParts.map((p, i) => <li key={i}><span className="swatch" style={{ background: p.color }} />{p.label}<b className="mono">{p.pct}%</b></li>)}
+              {unallocated > 0 && <li className="err"><span className="swatch" style={{ background: SPLIT_COLORS.empty }} />{t('Unallocated')}<b className="mono">{unallocated}%</b></li>}
+            </ul>
+          </div>
+          <div className="alloc-rows">
+            <div className="row" style={{ gap: 8, marginBottom: 6 }}>
+              <span className={'chip mono' + (allocated === 100 ? '' : ' chip-red')}>{t('Total')}: {allocated}% · {t('Unallocated')}: {Math.max(0, unallocated)}%</span>
+              <div className="spacer" />
+              <button type="button" className="btn btn-sm btn-ghost" onClick={resetAlloc}>{t('Reset')}</button>
             </div>
-          ))
-        )}
-        <div className="row" style={{ marginTop: 10, flexWrap: 'wrap' }}>
-          {recipients.length < 3 && (
-            <button className="btn btn-sm" onClick={() => setRecipients(recipients.length === 0 ? [{ address: address ?? '', pct: String(100 - burnPct - holderPct), label: t('Dev') }, { address: '', pct: '0', label: t('Marketing') }] : [...recipients, { address: '', pct: '0', label: '' }])}>{t('+ Add wallet')}</button>
-          )}
-          <div className="spacer" />
-          <span className="muted" style={{ fontSize: 12 }}>🔥 {t('Buyback & burn')}</span>
-          <input className="slider" style={{ width: 160 }} type="range" min={0} max={100} step={5} value={burnPct} onChange={(e) => setBurnPct(Number(e.target.value))} aria-label="Buyback & burn share" />
-          <span className="mono" style={{ width: 44, textAlign: 'right' }}>{burnPct}%</span>
-        </div>
-        <div className="row" style={{ marginTop: 10, flexWrap: 'wrap' }}>
-          <span className="muted" style={{ fontSize: 12 }}>💎 {t('Holder rewards')}</span>
-          <div className="spacer" />
-          <input className="slider" style={{ width: 160 }} type="range" min={0} max={100} step={5} value={holderPct} onChange={(e) => setHolderPct(Number(e.target.value))} aria-label="Holder rewards share" />
-          <span className="mono" style={{ width: 44, textAlign: 'right' }}>{holderPct}%</span>
+            {allocated !== 100 && <div className="alloc-warn">⚠ {t('Total allocation must be 100%')}</div>}
+            {recipients.map((r, i) => (
+              <div key={i} className="alloc-row">
+                <div className="alloc-head">
+                  <span className="swatch" style={{ background: SPLIT_COLORS.wallets[i] }} />
+                  <input className="alloc-label" maxLength={24} placeholder={i === 0 ? t('Creator wallet') : t('Label, e.g. Marketing')} value={r.label ?? ''} onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} aria-label={`Wallet ${i + 1} label`} />
+                  {i > 0 && <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRecipients(recipients.filter((_, j) => j !== i))} aria-label="Remove">✕</button>}
+                  <PctBox value={Number(r.pct) || 0} onChange={(v) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, pct: String(v) } : x)))} label={`Wallet ${i + 1} %`} />
+                </div>
+                <input className="slider" style={{ accentColor: SPLIT_COLORS.wallets[i] }} type="range" min={0} max={100} step={1} value={Number(r.pct) || 0} onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, pct: e.target.value } : x)))} aria-label={`Wallet ${i + 1} share`} />
+                <input className="input mono alloc-addr" value={r.address} placeholder={t('T… wallet address')} onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, address: e.target.value } : x)))} aria-label={`Wallet ${i + 1} address`} />
+              </div>
+            ))}
+            {recipients.length < 3 && <button type="button" className="btn btn-sm" style={{ marginBottom: 12 }} onClick={() => setRecipients([...recipients, { address: '', pct: '0', label: recipients.length === 1 ? t('Marketing') : '' }])}>{t('+ Add wallet')}</button>}
+            <div className="alloc-row">
+              <div className="alloc-head">
+                <span className="swatch" style={{ background: SPLIT_COLORS.burn }} />
+                <span className="alloc-name">🔥 {t('Buyback & burn')} <small className="dim">{t('(reduces supply)')}</small></span>
+                <PctBox value={burnPct} onChange={setBurnPct} label="Burn %" />
+              </div>
+              <input className="slider" style={{ accentColor: SPLIT_COLORS.burn }} type="range" min={0} max={100} step={1} value={burnPct} onChange={(e) => setBurnPct(Number(e.target.value))} aria-label="Buyback & burn share" />
+            </div>
+            <div className="alloc-row">
+              <div className="alloc-head">
+                <span className="swatch" style={{ background: SPLIT_COLORS.holders }} />
+                <span className="alloc-name">💎 {t('Holder rewards')} <small className="dim">{t('(shared by holders)')}</small></span>
+                <PctBox value={holderPct} onChange={setHolderPct} label="Holders %" />
+              </div>
+              <input className="slider" style={{ accentColor: SPLIT_COLORS.holders }} type="range" min={0} max={100} step={1} value={holderPct} onChange={(e) => setHolderPct(Number(e.target.value))} aria-label="Holder rewards share" />
+            </div>
+          </div>
         </div>
         {holderPct > 0 && (
-          <div className="row" style={{ marginTop: 10, gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div className="row" style={{ marginTop: 14, gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <div className="field" style={{ marginBottom: 0, flexBasis: '100%' }}>
-              <label>{t('Paid in')}</label>
+              <label>{t('Rewards paid in')}</label>
               {pairInfo
                 ? <div className="row" style={{ gap: 8, fontSize: 14 }}><TokenLogo tok={pairInfo} /> <b>{unit}</b> <span className="dim" style={{ fontSize: 12 }}>{t('Paired tokens pay holders in their pair token.')}</span></div>
                 : <TokenPicker tokens={rewardTokens} value={rewardToken} onChange={setRewardToken} />}
@@ -302,11 +322,6 @@ export function Create() {
           <input type="checkbox" checked={lockFees} onChange={(e) => setLockFees(e.target.checked)} />
           <span><b>🔒 {t('Lock this split forever')}</b><br />{t('Nobody, including you, can ever change it. Your token shows a "Fees locked" badge. Unticked, you can change it later with a 24-hour public delay; the burn + holder share can then only go up, never down.')}</span>
         </label>}
-        {(recipients.length > 0 || burnPct + holderPct > 100) && (
-          <p className={walletsTotal + burnPct + holderPct === 100 || (recipients.length === 0 && burnPct + holderPct <= 100) ? 'ok' : 'err'} style={{ marginBottom: 0 }}>
-            {t('Total')}: {(recipients.length ? walletsTotal : 100 - burnPct - holderPct) + burnPct + holderPct}% {walletsTotal + burnPct + holderPct === 100 || (recipients.length === 0 && burnPct + holderPct <= 100) ? '✓' : t('(must be 100%)')}
-          </p>
-        )}
       </Panel>
 
       <div style={{ height: 16 }} />
@@ -353,5 +368,15 @@ export function Create() {
       )}
       {error && <p className="err">{error}</p>}
     </div>
+  );
+}
+
+/** 0-100 number box next to a slider. */
+function PctBox({ value, onChange, label }: { value: number; onChange: (v: number) => void; label: string }) {
+  return (
+    <span className="pct-box">
+      <input className="mono" inputMode="numeric" value={value} aria-label={label}
+        onChange={(e) => onChange(Math.min(100, Number(e.target.value.replace(/[^0-9]/g, '')) || 0))} />%
+    </span>
   );
 }

@@ -1,11 +1,12 @@
-import type { FastifyInstance } from 'fastify';
+import { timingSafeEqual } from 'node:crypto';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { DB } from './db.js';
 
 const DAY = 86_400_000;
 const SUN = 1e6;
 
-export interface StatsParams {
+export interface StatsParams { key?: string;
   launchpad: string;
   trxUsd: number;
   createFeeSun: number;
@@ -117,6 +118,18 @@ export function registerStats(app: FastifyInstance, db: DB, p: StatsParams) {
     cache = { key, at: Date.now(), v };
     return v;
   };
+
+  // Team only: every stats route needs the key. Compared in constant time.
+  const allowed = (req: FastifyRequest) => {
+    if (!p.key) return false;
+    const given = String(req.headers['x-stats-key'] ?? (req.query as { key?: string })?.key ?? '');
+    const a = Buffer.from(given), b = Buffer.from(p.key);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method === 'OPTIONS' || !/^\/stats(\.csv)?(\?|$)/.test(req.url)) return;
+    if (!allowed(req)) return reply.code(p.key ? 401 : 403).send({ error: p.key ? 'team key required' : 'stats are disabled (STATS_KEY not set)' });
+  });
 
   app.get('/stats', async (req) => get(q.parse(req.query).days));
 

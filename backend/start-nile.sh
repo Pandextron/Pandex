@@ -8,6 +8,9 @@ npm install --no-audit --no-fund --loglevel=error
 mkdir -p data
 [ -f data/session-secret.txt ] || openssl rand -hex 32 > data/session-secret.txt
 export SESSION_SECRET="$(cat data/session-secret.txt)"
+[ -f data/stats-key.txt ] || openssl rand -hex 16 > data/stats-key.txt
+export STATS_KEY="$(cat data/stats-key.txt)"
+echo "Team stats key (Stats page): $STATS_KEY"
 export TRON_NODE=https://nile.trongrid.io
 DEP=../contracts/deployments/nile.json
 j() { node -p "require('$DEP').$1 || ''"; }

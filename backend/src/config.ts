@@ -30,6 +30,8 @@ const schema = z.object({
   /** Trust X-Forwarded-For only behind a known proxy/CDN. */
   TRUST_PROXY: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   TRX_USD: z.coerce.number().positive().default(0.2995),
+  /** Team-only stats: /stats and /stats.csv need this key (x-stats-key header or ?key=). Unset = stats are off. */
+  STATS_KEY: z.string().min(16, 'STATS_KEY must be at least 16 characters').optional(),
   /** Reward tokens offered in the create form (must also be allowlisted in PandexRewards): SYMBOL:address:decimals,... */
   REWARD_TOKENS: z.string().default(''),
   /** JSON list of reward tokens with names/logos/groups (e.g. ./reward-tokens.mainnet.json); merged with REWARD_TOKENS. */

@@ -20,6 +20,11 @@ if not exist data\session-secret.txt (
   powershell -NoProfile -Command "([guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')) | Out-File -Encoding ascii -NoNewline data\session-secret.txt"
 )
 set /p SESSION_SECRET=<data\session-secret.txt
+if not exist data\stats-key.txt (
+  powershell -NoProfile -Command "[guid]::NewGuid().ToString('N') | Out-File -Encoding ascii -NoNewline data\stats-key.txt"
+)
+set /p STATS_KEY=<data\stats-key.txt
+echo Team stats key (Stats page): %STATS_KEY%
 
 set TRON_NODE=https://nile.trongrid.io
 REM Contract addresses come from the latest Nile deployment file (no edits needed after a redeploy).

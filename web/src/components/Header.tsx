@@ -11,7 +11,7 @@ const BASE = import.meta.env.BASE_URL;
 export function Header() {
   const nav = useNavigate();
   const [q, setQ] = useState('');
-  const { mode, toggle } = useColorMode();
+  useColorMode(); // applies the saved/language default; the switch itself lives on the chart
   return (
     <header className="header">
       <div className="header-inner">
@@ -22,7 +22,6 @@ export function Header() {
         <nav className="nav">
           <NavLink to="/" end>{t('Board')}</NavLink>
           <NavLink to="/create">{t('Create')}</NavLink>
-          <NavLink to="/stats">{t('Stats')}</NavLink>
           <NavLink to="/docs" className="nav-hide-sm">{t('Docs')}</NavLink>
         </nav>
         <form
@@ -38,9 +37,6 @@ export function Header() {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Search name, ticker or contract')} aria-label="Search tokens" />
         </form>
         <div className="spacer" />
-        <button className="btn btn-ghost btn-sm nav-hide-sm" onClick={toggle} title={t('Price color convention')}>
-          <span className={mode === 'cn' ? 'up' : 'down'}>▲</span> {mode === 'cn' ? t('Red = up') : t('Green = up')}
-        </button>
         {config.network !== 'Mainnet' && <span className="chip chip-red nav-hide-sm">{config.network === 'Unknown' ? 'LOCAL' : config.network.toUpperCase()}</span>}
         <LangSwitch />
         <WalletActionButton />
@@ -76,8 +72,21 @@ function LiveTicker() {
 export function Footer() {
   return (
     <footer className="footer">
-      PANDEX · {t('RED MEANS UP')} · {t('Non-custodial interface on TRON. Tokens can go to zero. Pairing is pricing, not ownership.')}{' '}
-      {t('Holder rewards are discretionary and not income. Not available in the US, UK, Canada or sanctioned regions.')} · <Link to="/terms" className="brand">{t('Terms of Use')}</Link> · <Link to="/docs" className="brand">{t('Docs')}</Link> · <Link to="/contracts" className="brand">{t('Contracts')}</Link> · <Link to="/stats" className="brand">{t('Stats')}</Link> · {t('Charts by')} <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer noopener">TradingView</a>
+      <div className="footer-inner">
+        <div className="footer-top">
+          <span className="footer-brand">PANDEX · <span className="brand">{t('RED MEANS UP')}</span></span>
+          <nav className="footer-links">
+            <Link to="/docs">{t('Docs')}</Link>
+            <Link to="/contracts">{t('Contracts')}</Link>
+            <Link to="/terms">{t('Terms of Use')}</Link>
+          </nav>
+        </div>
+        <div className="footer-note">
+          {t('Non-custodial interface on TRON. Tokens can go to zero. Pairing is pricing, not ownership.')}{' '}
+          {t('Holder rewards are discretionary and not income. Not available in the US, UK, Canada or sanctioned regions.')}
+        </div>
+        <div>{t('Charts by')} <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer noopener">TradingView</a></div>
+      </div>
     </footer>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, type Token } from '../lib/api';
 import { config } from '../config';
-import { useLiveFeed, useQuery } from '../lib/hooks';
+import { useColorMode, useLiveFeed, useQuery } from '../lib/hooks';
 import { ago, assetAmount, pct, short, tinyPrice, tokens, trx, usd } from '../lib/format';
 import { FeePanel } from '../components/FeePanel';
 import { TokenLogo } from '../components/TokenPicker';
@@ -21,6 +21,7 @@ export function TokenPage() {
   const { address = '' } = useParams();
   const [interval, setIv] = useState('1m');
   const [mode, setMode] = useState<ChartMode>('price');
+  const { mode: colorMode, toggle: toggleColors } = useColorMode();
   const [unit, setUnit] = useState<ChartUnit>('TRX');
   const [tab, setTab] = useState<'trades' | 'holders'>('trades');
   const tok = useQuery((s) => api.token(address, s), [address], 20_000);
@@ -84,13 +85,16 @@ export function TokenPage() {
               <div className="tabs">
                 {(['TRX', 'USD'] as const).map((u) => <button key={u} className={'tab' + (unit === u ? ' on' : '')} onClick={() => setUnit(u)}>{u}</button>)}
               </div>
+              <button className="tab chart-colors" onClick={toggleColors} title={t('Price color convention')}>
+                <span className="up">▲</span><span className="down">▼</span> {colorMode === 'cn' ? t('Red = up') : t('Green = up')}
+              </button>
               <div className="tabs">
                 {INTERVALS.map((i) => <button key={i} className={'tab' + (interval === i ? ' on' : '')} onClick={() => setIv(i)}>{i}</button>)}
               </div>
             </div>
           }>
             {candles.data && candles.data.items.length > 0
-              ? <ErrorBoundary fallback={<Empty title={t('Chart unavailable')} />}><PriceChart candles={candles.data.items} stepMs={STEP_MS[interval]} mode={mode} unit={unit} trxUsd={tk.priceTrx > 0 ? tk.priceUsd / tk.priceTrx : 0} /></ErrorBoundary>
+              ? <ErrorBoundary fallback={<Empty title={t('Chart unavailable')} />}><PriceChart key={colorMode} candles={candles.data.items} stepMs={STEP_MS[interval]} mode={mode} unit={unit} trxUsd={tk.priceTrx > 0 ? tk.priceUsd / tk.priceTrx : 0} /></ErrorBoundary>
               : <Empty title={t('No trades yet')}>{t('The first buy draws the first candle.')}</Empty>}
           </Panel>
 

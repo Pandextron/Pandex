@@ -23,17 +23,54 @@ interface StatsResp {
 const RANGES = [{ d: 7, l: '7D' }, { d: 30, l: '30D' }, { d: 90, l: '90D' }, { d: 0, l: 'All' }];
 const num = (v: number, digits = 0) => v.toLocaleString('en-US', { maximumFractionDigits: digits });
 
-async function getStats(days: number, signal: AbortSignal): Promise<StatsResp> {
-  const r = await fetch(`${config.apiUrl}/stats?days=${days}`, { signal });
+const KEY_STORE = 'pandex.statsKey';
+const readKey = () => { try { return localStorage.getItem(KEY_STORE) ?? ''; } catch { return ''; } };
+
+async function getStats(days: number, key: string, signal: AbortSignal): Promise<StatsResp> {
+  const r = await fetch(`${config.apiUrl}/stats?days=${days}`, { signal, headers: { 'x-stats-key': key } });
+  if (r.status === 401 || r.status === 403) throw Object.assign(new Error('locked'), { locked: true });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
 
-/** Public platform statistics (also the investor view: CSV / JSON downloads). */
+/** Download a stats file with the key in a header (never in the URL). */
+async function download(path: string, key: string, name: string) {
+  const r = await fetch(`${config.apiUrl}${path}`, { headers: { 'x-stats-key': key } });
+  if (!r.ok) return;
+  const url = URL.createObjectURL(await r.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Team-only gate: the stats key is printed by the backend start script. */
 export function Stats() {
+  const [key, setKey] = useState(readKey);
+  const [draft, setDraft] = useState('');
+  const [bad, setBad] = useState(false);
+  if (!key) {
+    return (
+      <div className="shell" style={{ maxWidth: 460 }}>
+        <section className="facet panel" style={{ marginTop: 48 }}>
+          <h2 className="panel-title">🔒 {t('Team stats')}</h2>
+          <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>{t('This page is for the Pandex team. Enter the team key.')}</p>
+          <form className="row" style={{ gap: 8 }} onSubmit={(e) => { e.preventDefault(); const v = draft.trim(); if (!v) return; try { localStorage.setItem(KEY_STORE, v); } catch { /* session only */ } setBad(false); setKey(v); }}>
+            <input className="input mono" type="password" autoComplete="off" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t('Team key')} aria-label={t('Team key')} style={{ flex: 1 }} />
+            <button className="btn btn-red" type="submit">{t('Open')}</button>
+          </form>
+          {bad && <p className="err" style={{ marginBottom: 0 }}>{t('Wrong key.')}</p>}
+        </section>
+      </div>
+    );
+  }
+  return <StatsView statsKey={key} onLocked={() => { try { localStorage.removeItem(KEY_STORE); } catch { /* ignore */ } setBad(true); setKey(''); }} />;
+}
+
+/** Platform statistics for the team (also the investor view: CSV / JSON downloads). */
+function StatsView({ statsKey, onLocked }: { statsKey: string; onLocked: () => void }) {
   const [days, setDays] = useState(30);
   const [table, setTable] = useState(false);
-  const q = useQuery((s) => getStats(days, s), [days], 60_000);
+  const q = useQuery((s) => getStats(days, statsKey, s).catch((e) => { if ((e as { locked?: boolean }).locked) onLocked(); throw e; }), [days, statsKey], 60_000);
   const s = q.data;
   const px = s?.trxUsd ?? 0;
   const trxUsd = (v: number) => `${num(v)} TRX · ${usd(v * px)}`;
@@ -46,8 +83,9 @@ export function Stats() {
         <div className="tabs" role="group" aria-label={t('Time range')}>
           {RANGES.map((r) => <button key={r.d} className={'tab' + (days === r.d ? ' on' : '')} onClick={() => setDays(r.d)}>{t(r.l)}</button>)}
         </div>
-        <a className="btn btn-sm" href={`${config.apiUrl}/stats.csv?days=${days}`}>{t('Download CSV')}</a>
-        <a className="btn btn-sm" href={`${config.apiUrl}/stats?days=${days}`} target="_blank" rel="noreferrer noopener">JSON</a>
+        <button className="btn btn-sm" onClick={() => void download(`/stats.csv?days=${days}`, statsKey, 'pandex-stats.csv')}>{t('Download CSV')}</button>
+        <button className="btn btn-sm" onClick={() => void download(`/stats?days=${days}`, statsKey, 'pandex-stats.json')}>JSON</button>
+        <button className="btn btn-sm btn-ghost" onClick={() => { try { localStorage.removeItem(KEY_STORE); } catch { /* ignore */ } location.reload(); }}>{t('Lock')}</button>
       </div>
 
       {q.error && !s ? <Empty title={t("Can't reach the Pandex API")}>{q.error}</Empty> : !s ? <div className="facet" style={{ height: 300, opacity: 0.4 }} /> : (

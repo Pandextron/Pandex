@@ -62,6 +62,7 @@ before(async () => {
     LAUNCHPAD_ADDRESS: padAddr,
     START_BLOCK: String(d.receipt.blockNumber),
     SESSION_SECRET: 'x'.repeat(48),
+    STATS_KEY: 'team-key-0123456789',
     DB_PATH: path.join(tmp, 'db.sqlite'),
     UPLOAD_DIR: path.join(tmp, 'uploads'),
     CORS_ORIGINS: 'http://localhost:5173',
@@ -190,12 +191,14 @@ test('full flow: metadata -> createToken -> trades -> indexer -> API', async () 
   assert.equal(s2.items.length, 0, 'LIKE wildcards are escaped');
 
   // stats: buybacks are excluded from organic volume
-  const st = await (await fetch(base + '/stats')).json();
+  assert.equal((await fetch(base + '/stats')).status, 401, 'stats are team-only');
+  assert.equal((await fetch(base + '/stats.csv?key=wrong-key-000000000')).status, 401);
+  const st = await (await fetch(base + '/stats', { headers: { 'x-stats-key': 'team-key-0123456789' } })).json();
   assert.ok(st.totals.tokens >= 1 && st.totals.trades >= 3);
   assert.ok(st.totals.buybackTrx > 0 && st.totals.volumeTrx > 0);
   assert.ok(st.totals.revenue.tradeFeesTrx > 0);
   assert.ok(st.series.length >= 1);
-  const csv = await (await fetch(base + '/stats.csv')).text();
+  const csv = await (await fetch(base + '/stats.csv?key=team-key-0123456789')).text();
   assert.ok(csv.startsWith('date,launches,trades,organic_volume_trx'));
 
   // wallet labels: only the fee manager, only for fee wallets

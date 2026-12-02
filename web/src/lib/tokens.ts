@@ -1,0 +1,33 @@
+/**
+ * Logos bundled with the site (web/public/tokens, MIT-licensed SVGs from @web3icons/core and cryptocurrency-icons),
+ * so pickers never depend on hotlinking another site. Matched by symbol.
+ */
+const BASE = import.meta.env.BASE_URL;
+const LOCAL: Record<string, string> = {
+  TRX: 'trx', WTRX: 'trx', SUN: 'sun', JST: 'jst', HTX: 'htx', USDT: 'usdt', USDD: 'usdd', WIN: 'win', BTT: 'btt', XAUT: 'xaut',
+};
+
+export function logoFor(symbol: string, remote?: string): string | undefined {
+  const k = LOCAL[symbol.toUpperCase()];
+  return k ? `${BASE}tokens/${k}.svg` : remote;
+}
+
+/** Trading pairs we offer, in display order. Ones the current network's launchpad has not enabled show as unavailable. */
+export const PLANNED_PAIRS: { symbol: string; name: string }[] = [
+  { symbol: 'TRX', name: 'TRON' },
+  { symbol: 'SUN', name: 'SUN' },
+  { symbol: 'JST', name: 'JUST' },
+  { symbol: 'HTX', name: 'HTX' },
+];
+
+/** Real-world assets shown as "coming soon" (tokenized gold and stocks on TRON, once SunSwap has liquidity for them). */
+export const RWA_SOON: { symbol: string; name: string }[] = [
+  { symbol: 'XAUT', name: 'Tether Gold' },
+  { symbol: 'TSLAx', name: 'Tesla' },
+  { symbol: 'NVDAx', name: 'NVIDIA' },
+  { symbol: 'AAPLx', name: 'Apple' },
+  { symbol: 'SPYx', name: 'S&P 500' },
+  { symbol: 'QQQx', name: 'Nasdaq 100' },
+  { symbol: 'MSTRx', name: 'Strategy' },
+  { symbol: 'COINx', name: 'Coinbase' },
+];
