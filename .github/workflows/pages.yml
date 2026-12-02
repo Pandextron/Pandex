@@ -40,7 +40,7 @@ jobs:
           VITE_BASE: /${{ github.event.repository.name }}/
           VITE_NETWORK: ${{ vars.PANDEX_NETWORK || 'Nile' }}
           VITE_TRON_NODE: ${{ (vars.PANDEX_NETWORK == 'Mainnet') && 'https://api.trongrid.io' || 'https://nile.trongrid.io' }}
-          VITE_LAUNCHPAD: ${{ vars.PANDEX_LAUNCHPAD || 'TNF4bnBnmUnfrmhBYPKDFwDfFCHs94Nrx1' }} # Nile testnet default (contracts/deployments/nile.json)
+          VITE_LAUNCHPAD: ${{ vars.PANDEX_LAUNCHPAD || 'TVfq7TPaUpRaqrn8Gv6cyqAy9kbVrokmEE' }} # Nile testnet default (contracts/deployments/nile.json)
           VITE_API_URL: ${{ vars.PANDEX_API_URL || 'http://127.0.0.1:8787' }}
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1,10 +1,10 @@
 # Deploying Pandex to the Nile testnet + GitHub Pages
 
-> **Live on Nile (v3 final, 2026-12-02):** launchpad `TNF4bnBnmUnfrmhBYPKDFwDfFCHs94Nrx1`, migrator `TC78nckKkMA8t5SY5oGZGePNVkgPJu43JH`,
-> rewards vault `TQrems9d6sMY9zqhYA7rY9CfvNq1vkwKHm`, zap (pay with USDT) `TTunqdXrmXDVoHwdu6SUbq3QLbTKUzAJMv`,
-> keeper `TRh8LyK7fd2F9oqcdu7rn7UUzZwaSPvZzr`, start block `73219659` (all in `contracts/deployments/nile.json`;
-> earlier deployments in `nile-v1.json`, `nile-v2.json`, `nile-v3a.json`). Adds: community share (burn + holders) can only
-> go up, lock-forever at launch, 90-day guardian pause. `start-nile.cmd` / `.sh` read the addresses from `nile.json`;
+> **Live on Nile (v4 pairing, 2026-12-02):** launchpad `TVfq7TPaUpRaqrn8Gv6cyqAy9kbVrokmEE`, migrator `TDSvNjhyQg37osReAWgd6tH7rVbiiYMU9o`,
+> rewards vault `TRjuPMpVFMq31LUSyMsqim5PbQVB1gD6oX`, zap (USDT -> TRX, TRX -> pair coin) `TT5pW7XsKyadAQ47exju8XufDfyQYiSukk`,
+> keeper `TRh8LyK7fd2F9oqcdu7rn7UUzZwaSPvZzr`, start block `73228980` (all in `contracts/deployments/nile.json`;
+> earlier deployments in `nile-v1.json`, `nile-v2.json`, `nile-v3a.json`, `nile-v3.json`). Adds: curves paired with SUN,
+> rewards via SunSwap V2 or V3 routes. `start-nile.cmd` / `.sh` read the addresses from `nile.json`;
 > put the keeper's private key in `backend/data/keeper-key.txt` to run the bot.
 > Reward tokens allowed on Nile: USDT `TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf` (0.05% pool), SUN `TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt` (0.3% pool).
 > In sandboxes behind an HTTPS proxy, run the backend with `NODE_USE_ENV_PROXY=1`.
