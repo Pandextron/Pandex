@@ -82,7 +82,7 @@ export function useColorMode() {
   // Default follows the language (Chinese: red = up, otherwise green = up) until the visitor picks one.
   const [mode, setMode] = useState<'cn' | 'global'>(() => {
     try {
-      const saved = localStorage.getItem('pandex.colors') as 'cn' | 'global' | null;
+      const saved = localStorage.getItem('pandex.colors.v2') as 'cn' | 'global' | null;
       if (saved) return saved;
     } catch { /* storage unavailable */ }
     return getLang() === 'zh' ? 'cn' : 'global';
@@ -90,7 +90,7 @@ export function useColorMode() {
   useEffect(() => { document.documentElement.dataset.colors = mode; }, [mode]);
   const toggle = () => setMode((m) => {
     const next = m === 'cn' ? 'global' : 'cn';
-    try { localStorage.setItem('pandex.colors', next); } catch { /* ignore */ }
+    try { localStorage.setItem('pandex.colors.v2', next); } catch { /* ignore */ }
     return next;
   });
   return { mode, toggle };
