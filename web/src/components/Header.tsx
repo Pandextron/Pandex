@@ -22,6 +22,7 @@ export function Header() {
         <nav className="nav">
           <NavLink to="/" end>{t('Board')}</NavLink>
           <NavLink to="/create">{t('Create')}</NavLink>
+          <NavLink to="/stats">{t('Stats')}</NavLink>
         </nav>
         <form
           className="search"

@@ -272,3 +272,18 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .lang-switch button { background: none; border: 0; color: var(--muted); padding: 0 10px; cursor: pointer; font: 600 12px var(--font-display); letter-spacing: 0.06em; }
 .lang-switch button.on { background: var(--red); color: #fff; }
 .lang-switch button:not(.on):hover { color: var(--text); }
+
+/* ---- stats */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.kpi { padding: 16px; display: flex; flex-direction: column; gap: 4px; }
+.kpi small { color: var(--muted); font: 600 11px var(--font-display); letter-spacing: 0.12em; text-transform: uppercase; }
+.kpi b { font: 700 26px var(--font-display); }
+.kpi span { color: var(--muted); font-size: 12px; font-family: var(--font-mono); }
+.stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+@media (max-width: 860px) { .stats-grid { grid-template-columns: 1fr; } }
+.stats .panel { margin-bottom: 0; }
+.bars svg { display: block; }
+.bars .axis { fill: var(--dim); font: 10px var(--font-mono); }
+.bars .axis.strong { fill: var(--text); font-size: 11px; }
+.bars-tip { position: absolute; top: 0; width: 140px; pointer-events: none; background: var(--surface-3); border: 1px solid var(--line-strong); padding: 6px 8px; display: flex; flex-direction: column; font-size: 12px; }
+.bars-tip small { color: var(--muted); }

@@ -1,6 +1,7 @@
 import type React from 'react';
 import { HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { Manage } from './pages/Manage';
+import { Stats } from './pages/Stats';
 import { Header, Footer } from './components/Header';
 import { Board } from './pages/Board';
 import { TokenPage } from './pages/TokenPage';
@@ -26,6 +27,7 @@ export default function App() {
           <Route path="/t/:address/manage" element={<Manage />} />
           <Route path="/u/:address" element={<Profile />} />
           <Route path="/terms" element={<Terms />} />
+          <Route path="/stats" element={<Stats />} />
           <Route path="*" element={<div className="shell"><Empty title="Page not found" /></div>} />
         </Routes>
         </RoutedBoundary>
