@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { TronWeb } from 'tronweb';
 import { api } from '../lib/api';
+import { config } from '../config';
 import { useQuery } from '../lib/hooks';
 import { short, tronscan } from '../lib/format';
 import { t } from '../lib/i18n';
@@ -14,7 +15,8 @@ export function Contracts() {
   const cfg = useQuery((s) => api.config(s), [], 0);
   const lp = useLaunchpad();
   const [facts, setFacts] = useState<Facts | null>(null);
-  const c = cfg.data?.contracts;
+  // Older backends do not list contracts: fall back to the site's own launchpad setting.
+  const c = cfg.data?.contracts ?? (config.launchpad ? { launchpad: config.launchpad, migrator: null, rewardsVault: null, zap: cfg.data?.zap ?? null } : undefined);
 
   useEffect(() => {
     const L = c?.launchpad;

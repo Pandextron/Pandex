@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { t, getLang } from '../lib/i18n';
+import { TermsZh } from './TermsZh';
 
-const UPDATED = 'November 29, 2026';
+const UPDATED = 'December 2, 2026';
 
 function S({ n, title, children }: { n: number; title: string; children: ReactNode }) {
   return (
@@ -18,6 +19,8 @@ function S({ n, title, children }: { n: number; title: string; children: ReactNo
  * Terms of Use. Plain-language, written for Pandex. Review with counsel before mainnet.
  */
 export function Terms() {
+  const [english, setEnglish] = useState(false);
+  if (getLang() === 'zh' && !english) return <TermsZh updated={UPDATED} onEnglish={() => setEnglish(true)} />;
   return (
     <div className="shell" style={{ maxWidth: 820 }}>
       <h1 style={{ font: '700 30px var(--font-display)', letterSpacing: '0.04em', textTransform: 'uppercase', margin: '28px 0 4px' }}>
@@ -56,7 +59,8 @@ export function Terms() {
           <li>are <b>not interest, yield, dividends, profit sharing or a return on investment</b>, and create no ownership,
             membership, debt or other claim against Pandex, the creator, the token, or any person;</li>
           <li>may be paid in TRX or another token converted through third-party pools, at market prices that may be unfavourable;</li>
-          <li>cost a network fee to claim, which may exceed the amount claimable.</li>
+          <li>cost a network fee to claim, which may exceed the amount claimable; amounts above a published minimum may also be
+            sent automatically by anyone running the payout, minus a small fee that covers the network cost.</li>
         </ul>
         Do not buy any token in the expectation of rewards. Creators may not describe rewards as income, yield, returns,
         dividends or guaranteed in any way; doing so violates these Terms and may lead to the token being hidden from the interface.
@@ -90,21 +94,31 @@ export function Terms() {
       <S n={9} title="Smart contracts and third parties">
         Pandex relies on smart contracts, the TRON network, SunSwap, wallets, RPC providers and other third parties it does
         not control. Software can have bugs. Liquidity locked at graduation cannot be withdrawn by anyone, including Pandex.
-        Transactions you sign are final.
+        Transactions you sign are final. During an initial period of about 90 days after deployment, a safety function can pause
+        trading, launches, graduation and burns if an attack is suspected; it cannot move, freeze or redirect anyone's funds and
+        ends permanently when that period is over.
       </S>
 
-      <S n={10} title="No warranty, limitation of liability">
+      <S n={10} title="Fee managers">
+        Each token's creator starts as its fee manager and may, through the smart contracts, change where creator fees go
+        (with a public 24-hour delay), hand the role to another wallet, or lock the split forever. The combined burn and holder
+        share can never be lowered. If a fee manager is inactive for 30 days, their wallet share is redirected to holders and burn
+        until they act again. Fee managers act on their own behalf; Pandex does not control or supervise them. Wallet labels such as
+        "Marketing" are written by fee managers and are not verified.
+      </S>
+
+      <S n={11} title="No warranty, limitation of liability">
         Pandex is provided "as is" and "as available", without warranties of any kind. To the maximum extent permitted by law,
         Pandex and its contributors are not liable for any loss, including lost funds, failed transactions, missed rewards,
         price movements, bugs, hacks or third-party failures. Where liability cannot be excluded, it is limited to USD 100.
       </S>
 
-      <S n={11} title="Disputes">
+      <S n={12} title="Disputes">
         Any dispute must be brought individually, not as a plaintiff or class member in any class, collective or
         representative action, and will be resolved by confidential binding arbitration. You waive any right to a jury trial.
       </S>
 
-      <S n={12} title="Changes">
+      <S n={13} title="Changes">
         These Terms may change at any time. Continuing to use Pandex after a change means you accept it.
       </S>
     </div>
