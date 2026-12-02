@@ -1,0 +1,24 @@
+{
+  "network": "nile",
+  "node": "https://nile.trongrid.io",
+  "launchpad": "TNF4bnBnmUnfrmhBYPKDFwDfFCHs94Nrx1",
+  "migrator": "TC78nckKkMA8t5SY5oGZGePNVkgPJu43JH",
+  "startBlock": 73219659,
+  "rewardsVault": "TQrems9d6sMY9zqhYA7rY9CfvNq1vkwKHm",
+  "rewardTokenFactory": "TLAcUP6xWHqMNPnFqWQbgKZnssH4m1Yns4",
+  "keeper": "TRh8LyK7fd2F9oqcdu7rn7UUzZwaSPvZzr",
+  "zap": "TTunqdXrmXDVoHwdu6SUbq3QLbTKUzAJMv",
+  "v3Factory": "TUTGcsGDRScK1gsDPMELV2QZxeESWb1Gac",
+  "wtrx": "TYsbWxNnyTgsZaTFaue9hqpxkU3Fkco94a",
+  "treasury": "TBmD6EKtjrkKZu21or3MQCFyFudowqRd1E",
+  "deployer": "TBmD6EKtjrkKZu21or3MQCFyFudowqRd1E",
+  "params": {
+    "virtualTrx": "500000000",
+    "virtualToken": "1073000000000000000000000000",
+    "feeBps": 100,
+    "creatorBps": 50,
+    "createFee": "20000000",
+    "migrationFee": "10000000"
+  },
+  "deployedAt": "2026-12-02T09:53:21.487Z"
+}
