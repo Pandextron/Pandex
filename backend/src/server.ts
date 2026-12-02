@@ -13,6 +13,7 @@ import type { Indexer } from './indexer.js';
 import { issueNonce, readSession, signSession, verifySignIn } from './auth.js';
 import { HttpError, MAX_IMAGE_BYTES, PROMISE_PATTERN, metadataFields, metadataForToken, saveMetadata } from './metadata.js';
 import { registerStats } from './stats.js';
+import { registerShare } from './share.js';
 
 const TRON_ADDR = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
 const addr = z.string().regex(TRON_ADDR, 'invalid TRON address');
@@ -56,7 +57,8 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
   // Geoblock (country comes from a trusted CDN header such as Cloudflare's CF-IPCountry).
   const blocked = new Set(config.BLOCKED_COUNTRIES.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean));
   app.addHook('onRequest', async (req, reply) => {
-    if (req.url === '/health') return;
+    // Link previews are fetched by X/Telegram crawlers from anywhere; they expose no trading.
+    if (req.url === '/health' || req.url.startsWith('/share/') || req.url.startsWith('/og/')) return;
     const country = String(req.headers[config.COUNTRY_HEADER] ?? '').toUpperCase();
     if (country && blocked.has(country)) {
       return reply.code(451).send({ error: 'Pandex is not available in your region.' });
@@ -95,6 +97,7 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
     };
   });
 
+  registerShare(app, db, config);
   registerStats(app, db, { launchpad: config.LAUNCHPAD_ADDRESS, trxUsd: config.TRX_USD, createFeeSun: params?.createFeeSun ?? 0, migrationFeeSun: params?.migrationFeeSun ?? 0 });
 
   const rewardTokens = [{ symbol: 'TRX', address: 'TRX', decimals: 6 }].concat(
@@ -111,6 +114,8 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
     maxImageBytes: MAX_IMAGE_BYTES,
     rewardTokens,
     zap: config.ZAP_ADDRESS ?? null,
+    publicApiUrl: config.PUBLIC_API_URL,
+    contracts: { launchpad: config.LAUNCHPAD_ADDRESS, migrator: config.MIGRATOR_ADDRESS ?? null, rewardsVault: config.REWARDS_VAULT_ADDRESS ?? null, zap: config.ZAP_ADDRESS ?? null },
   }));
 
   // ------------------------------------------------------------ auth (sign in with TRON)

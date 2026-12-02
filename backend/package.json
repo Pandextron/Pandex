@@ -14,11 +14,13 @@
   "type": "module",
   "private": "true",
   "dependencies": {
+    "@expo-google-fonts/chakra-petch": "^0.4.1",
     "@fastify/cors": "^11.4.3",
     "@fastify/helmet": "^13.2.0",
     "@fastify/multipart": "^9.4.0",
     "@fastify/rate-limit": "^10.3.0",
     "@fastify/websocket": "^11.3.7",
+    "@resvg/resvg-js": "^2.6.2",
     "fastify": "^5.12.8",
     "tronweb": "^6.5.2",
     "zod": "^4.6.7"

@@ -35,6 +35,9 @@ const schema = z.object({
   // ---- keeper (optional): a hot key that can only trigger distributions, conversions and pool pre-creation
   KEEPER_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
   MIGRATOR_ADDRESS: z.string().optional(),
+  /** Public URLs for link previews: where this API is reachable, and the website. */
+  PUBLIC_API_URL: z.string().url().default('http://127.0.0.1:8787'),
+  SITE_URL: z.string().url().default('https://pandextron.github.io/Pandex/'),
   /** PandexZap (pay with USDT). Shown to the site via /config. */
   ZAP_ADDRESS: z.string().optional(),
   REWARDS_VAULT_ADDRESS: z.string().optional(),
