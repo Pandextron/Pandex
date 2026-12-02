@@ -1,4 +1,4 @@
-// v3 through the real UI: launch with holders + burn + creator wallet, pay with USDT (TUSD labelled USDT),
+// v3 through the real UI: launch with holders + burn + creator wallet, pay with USDT (USDT labelled USDT),
 // keeper distributes and auto-pays holders, the fee admin holds burns / schedules a routing change /
 // hands the role over, and the new admin accepts.
 //   node e2e/v3-e2e.cjs <imagePath> <shotsDir>   (needs dev-stack, backend with keeper + ZAP_ADDRESS, vite dev server)
@@ -52,9 +52,10 @@ const panel = (page, title) => page.locator('section.panel', { has: page.locator
   await c.locator('input[type=file]').setInputFiles(IMAGE);
   await c.getByPlaceholder('Red Panda').fill('Admin Panda');
   await c.getByPlaceholder('RPANDA').fill('ADMN');
-  await c.getByLabel('Holder rewards share').fill('40');
-  await c.getByLabel('Buyback & burn share').fill('20');
-  await c.locator('input[inputmode=numeric]').fill('1000');
+  await c.getByLabel('Wallet 1 %').fill('40');
+  await c.getByLabel('Holders %').fill('40');
+  await c.getByLabel('Burn %').fill('20');
+  await c.locator('input[inputmode=numeric]').last().fill('1000');
   await c.getByText('I will not describe holder rewards').click();
   await c.getByRole('button', { name: /Launch for/ }).click();
   await c.waitForURL(/#\/t\/T/, { timeout: 90000 });
@@ -65,14 +66,14 @@ const panel = (page, title) => page.locator('section.panel', { has: page.locator
   const h = await walletPage(browser, holder);
   await connect(h, APP + '#/t/' + token);
   await h.waitForSelector('text=Pay with', { timeout: 30000 });
-  await panel(h, 'Trade').getByRole('button', { name: 'USDT', exact: true }).click();
+  await panel(h, 'Trade').getByRole('radio', { name: 'USDT' }).click();
   await h.locator('.quick button').nth(1).click();
   await h.waitForTimeout(800);
   await panel(h, 'Trade').screenshot({ path: path.join(SHOTS, 'v3-pay-usdt.png') });
   await h.getByRole('button', { name: /^Buy \$ADMN/ }).click();
   await h.waitForSelector('text=Bought ✓', { timeout: 90000 });
   console.log('✓ bought with USDT');
-  await panel(h, 'Trade').getByRole('button', { name: 'TRX', exact: true }).click();
+  await panel(h, 'Trade').getByRole('radio', { name: 'TRX' }).click();
   await h.getByRole('button', { name: '1,000 TRX' }).click();
   await h.getByRole('button', { name: /^Buy \$ADMN/ }).click();
   await h.waitForSelector('text=Bought ✓', { timeout: 90000 });

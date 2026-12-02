@@ -44,7 +44,9 @@ const panel = (page, title) => page.locator('section.panel', { has: page.locator
 const tokenInfo = async (a) => (await fetch(`${API}/tokens/${a}`)).json();
 
 async function launch(c, name, ticker, { pair, holders, reward }) {
-  await connect(c, APP + '#/create');
+  await c.goto(APP + '#/create');
+  await c.waitForTimeout(1500);
+  if (await c.getByRole('button', { name: /select wallet/i }).count()) await connect(c, APP + '#/create');
   await c.locator('input[type=file]').setInputFiles(IMAGE);
   await c.getByPlaceholder('Red Panda').fill(name);
   await c.getByPlaceholder('RPANDA').fill(ticker);
@@ -133,7 +135,7 @@ async function launch(c, name, ticker, { pair, holders, reward }) {
 
   // 5. BTC-paired launch, bought with TRX: TRX -> USDT -> BTC -> curve
   const t2 = await launch(c, 'Btc Pair Panda', 'BTCP', { pair: 'BTC' });
-  await connect(b, APP + '#/t/' + t2);
+  await b.goto(APP + '#/t/' + t2);
   await b.waitForSelector('text=Pay with', { timeout: 30000 });
   await panel(b, 'Trade').getByRole('radio', { name: 'TRX' }).click();
   await b.locator('.quick button').nth(1).click();

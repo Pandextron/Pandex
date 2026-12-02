@@ -236,7 +236,7 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
           : t('1% fee per trade.')}{' '}
         {direct
           ? (side === 'buy' && pairTok ? t('The first time, your wallet asks you to approve {s}.', { s: pairTok.symbol }) : '')
-          : t('Swapped on SunSwap in the same transaction: a little more in pool fees and network fee than paying with {s}.', { s: symOf(graduated ? curveCoin : curveCoin) })}
+          : sel.address !== curveCoin ? t('Swapped on SunSwap in the same transaction: a little more in pool fees and network fee than paying with {s}.', { s: symOf(curveCoin) }) : ''}
         {!direct && sel.address !== 'TRX' && side === 'buy' ? ' ' + t('The first time, your wallet asks you to approve {s}.', { s: sel.symbol }) : ''}
         {graduated && side === 'sell' ? ' ' + t('The first time, your wallet asks you to approve ${s}.', { s: token.symbol }) : ''}
       </p>

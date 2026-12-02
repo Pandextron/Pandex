@@ -14,7 +14,7 @@ pkill -f "vite --port 5173" 2>/dev/null || true
   export TRON_NODE=http://127.0.0.1:9090 INDEX_SOLIDIFIED_ONLY=false
   export LAUNCHPAD_ADDRESS="$(cd .. && j launchpad)" START_BLOCK="$(cd .. && j startBlock)"
   export MIGRATOR_ADDRESS="$(cd .. && j migrator)" REWARDS_VAULT_ADDRESS="$(cd .. && j rewardsVault)" ZAP_ADDRESS="$(cd .. && j router)"
-  export KEEPER_KEY="$(cd .. && j keeperKey)" KEEPER_INTERVAL_MS=4000 KEEPER_DISTRIBUTE_MIN_TRX=1 KEEPER_CONVERT_MIN_TRX=1
+  export KEEPER_KEY="$(cd .. && j keeperKey)" KEEPER_INTERVAL_MS=10000 KEEPER_DISTRIBUTE_MIN_TRX=1 KEEPER_CONVERT_MIN_TRX=1
   export REWARD_TOKENS="USDT:$(cd .. && j testRewardToken):6,BTC:$(cd .. && j testBtc):6"
   export PAIR_TOKENS="USDT:$(cd .. && j testRewardToken):6,BTC:$(cd .. && j testBtc):6"
   export SESSION_SECRET=local-session-secret-0123456789abcdef0123456789 STATS_KEY=local-team-key-123456

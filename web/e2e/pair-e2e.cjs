@@ -45,17 +45,18 @@ const panel = (page, title) => page.locator('section.panel', { has: page.locator
   await tusd.mint(buyer.defaultAddress.base58, 2_000_000_000).send({ feeLimit: 100e6 });
   const browser = await chromium.launch();
 
-  // 1. launch paired with TUSD: 30% holders (paid in TUSD automatically), 20% burn
+  // 1. launch paired with USDT: 30% holders (paid in USDT automatically), 20% burn
   const c = await walletPage(browser, creator);
   await connect(c, APP + '#/create');
   await c.locator('input[type=file]').setInputFiles(IMAGE);
   await c.getByPlaceholder('Red Panda').fill('Pair Panda');
   await c.getByPlaceholder('RPANDA').fill('PAIRP');
-  await c.getByRole('radio', { name: 'Pair with TUSD' }).click();
-  await c.getByLabel('Holder rewards share').fill('30');
-  await c.getByLabel('Buyback & burn share').fill('20');
-  await c.locator('input[inputmode=numeric]').fill('1000');
-  await c.locator('input[type=checkbox]').first().check();
+  await c.getByRole('radio', { name: 'Pair with USDT' }).click();
+  await c.getByLabel('Wallet 1 %').fill('50');
+  await c.getByLabel('Holders %').fill('30');
+  await c.getByLabel('Burn %').fill('20');
+  await c.locator('input[inputmode=numeric]').last().fill('1000');
+  await c.getByText('I will not describe holder rewards').click();
   await panel(c, 'Trading pair').screenshot({ path: path.join(SHOTS, 'pair-picker.png') });
   await panel(c, 'Creator fees').screenshot({ path: path.join(SHOTS, 'pair-fees.png') });
   await c.getByRole('button', { name: /Launch for/ }).click();
@@ -63,7 +64,7 @@ const panel = (page, title) => page.locator('section.panel', { has: page.locator
   const token = c.url().split('/t/')[1];
   console.log('✓ launched paired token', token);
 
-  // 2. buyer: pay with TRX (zap) then with TUSD (approve + buy), then sell
+  // 2. buyer: pay with TRX (zap) then with USDT (approve + buy), then sell
   const b = await walletPage(browser, buyer);
   await connect(b, APP + '#/t/' + token);
   await b.waitForSelector('text=Pay with', { timeout: 30000 });
@@ -72,13 +73,13 @@ const panel = (page, title) => page.locator('section.panel', { has: page.locator
   await panel(b, 'Trade').screenshot({ path: path.join(SHOTS, 'pair-trade-trx.png') });
   await b.getByRole('button', { name: /^Buy \$PAIRP/ }).click();
   await b.waitForSelector('text=Bought ✓', { timeout: 90000 });
-  console.log('✓ bought with TRX (swapped to TUSD)');
-  await panel(b, 'Trade').getByRole('button', { name: 'TUSD', exact: true }).click();
+  console.log('✓ bought with TRX (swapped to USDT)');
+  await panel(b, 'Trade').getByRole('radio', { name: 'USDT' }).click();
   await b.locator('.quick button').nth(1).click();
   await b.waitForTimeout(1200);
   await b.getByRole('button', { name: /^Buy \$PAIRP/ }).click();
   await b.waitForSelector('text=Bought ✓', { timeout: 120000 });
-  console.log('✓ bought with TUSD (approve + buy)');
+  console.log('✓ bought with USDT (approve + buy)');
   await panel(b, 'Trade').getByRole('button', { name: 'Sell', exact: true }).click();
   await b.getByRole('button', { name: '25%' }).click();
   await b.waitForTimeout(1200);
@@ -87,11 +88,11 @@ const panel = (page, title) => page.locator('section.panel', { has: page.locator
   await b.waitForSelector('text=Sold ✓', { timeout: 90000 });
   console.log('✓ sold, quote was:', (sellQuote || '').trim());
 
-  // 3. keeper distributes; holder rewards in TUSD
+  // 3. keeper distributes; holder rewards in USDT
   const rt = buyer.contract(ABI('PandexRewardToken'), token);
   let claim = 0n;
   for (let i = 0; i < 30 && claim === 0n; i++) { await sleep(4000); claim = BigInt((await rt.claimable(buyer.defaultAddress.base58).call()).toString()); }
-  console.log(claim > 0n ? `✓ keeper distributed; holder can claim ${Number(claim) / 1e6} TUSD` : '✗ no rewards yet');
+  console.log(claim > 0n ? `✓ keeper distributed; holder can claim ${Number(claim) / 1e6} USDT` : '✗ no rewards yet');
   await b.reload(); await b.waitForTimeout(3500);
   await b.screenshot({ path: path.join(SHOTS, 'pair-token.png'), fullPage: true });
   await browser.close();

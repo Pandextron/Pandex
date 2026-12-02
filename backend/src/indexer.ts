@@ -235,7 +235,8 @@ export class Indexer extends EventEmitter {
     const s = BigInt(String(a.sqrtPriceX96));
     const q = this.quoteOfToken.get(p.token);
     const qDec = q ? this.opts.quoteRate?.(q)?.decimals ?? 18 : 6;
-    const raw1per0 = Number((s * s * 1_000_000_000_000n) >> 192n) / 1e12;
+    const sq = Number(s) / 2 ** 96; // float keeps the precision of very small raw prices (18 vs 6 decimals)
+    const raw1per0 = sq * sq;
     const quotePerRawToken = p.tokenIs0 ? raw1per0 : raw1per0 > 0 ? 1 / raw1per0 : 0;
     const priceQuote = (quotePerRawToken * 1e18) / 10 ** qDec; // quote per whole token
     const rate = q ? this.opts.quoteRate?.(q)?.trxPerWhole ?? 0 : 1;
