@@ -72,31 +72,42 @@ const tw = tronWeb(process.env.TRON_NODE || net.node, key);
 console.log('deployer', tw.defaultAddress.base58, 'balance', Number(await tw.trx.getBalance(tw.defaultAddress.base58)) / 1e6, 'TRX');
 const A = compile();
 const keeper = process.env.KEEPER || tw.defaultAddress.base58; // hot key that may only distribute/convert
-const vault = await deploy(tw, A.PandexRewards, [net.v3Factory, net.v2Factory || 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', net.wtrx, keeper], { userFeePercentage: 100 });
-console.log('rewards vault', vault.address);
-// The reward-token factory has no owner or launchpad binding (the caller becomes each token's launchpad),
-// so a previous deployment can be reused: REUSE_RFAC=T...
-const rfac = process.env.REUSE_RFAC ? { address: process.env.REUSE_RFAC } : await deploy(tw, A.PandexRewardTokenFactory, [], { userFeePercentage: 100 });
-console.log('reward token factory', rfac.address);
-const pad = await deploy(tw, A.PandexLaunchpad, [treasury, virtualTrx.toString(), virtualToken.toString(), 100, 50, createFee.toString(), migrationFee.toString(), rfac.address, vault.address], { userFeePercentage: 100 });
-await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'setLaunchpad', [pad.address]);
-for (const rt of net.rewardTokensV2 ?? []) {
-  try { await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'allowRewardTokenV2', [rt]); console.log('allowed V2 reward token', rt); }
-  catch (e) { console.log('skip V2 reward token', rt, e.message); }
-}
-for (const [rt, fee] of net.rewardTokens ?? []) {
-  try { await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'allowRewardToken', [rt, fee]); console.log('allowed reward token', rt, fee); }
-  catch (e) { console.log('skip reward token', rt, e.message); }
-}
-console.log('launchpad', pad.address);
-const mig = await deploy(tw, A.PandexV3Migrator, [pad.address, net.v3Factory, net.wtrx, treasury], { userFeePercentage: 100 });
-console.log('migrator', mig.address);
-await send(tw, await tw.contract(A.PandexLaunchpad.abi, pad.address), 'setMigrator', [mig.address]);
+// Resume after a failed run (e.g. the deployer ran out of TRX): RESUME_VAULT, RESUME_RFAC, RESUME_PAD, RESUME_MIG
+// reuse those contracts and skip their setup steps, which already went through.
+const resumed = process.env.RESUME_VAULT && process.env.RESUME_RFAC && process.env.RESUME_PAD && process.env.RESUME_MIG;
+let vault, rfac, pad, mig;
+if (resumed) {
+  vault = { address: process.env.RESUME_VAULT }; rfac = { address: process.env.RESUME_RFAC }; mig = { address: process.env.RESUME_MIG };
+  pad = { address: process.env.RESUME_PAD, receipt: { blockNumber: Number(process.env.RESUME_START_BLOCK || 0) } };
+  if (!pad.receipt.blockNumber) throw new Error('RESUME_START_BLOCK (the launchpad deploy block) is required when resuming');
+  console.log('resuming with', { vault: vault.address, rfac: rfac.address, pad: pad.address, mig: mig.address });
+} else {
+  vault = await deploy(tw, A.PandexRewards, [net.v3Factory, net.v2Factory || 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', net.wtrx, keeper], { userFeePercentage: 100 });
+  console.log('rewards vault', vault.address);
+  // The reward-token factory has no owner or launchpad binding (the caller becomes each token's launchpad),
+  // so a previous deployment can be reused: REUSE_RFAC=T...
+  rfac = process.env.REUSE_RFAC ? { address: process.env.REUSE_RFAC } : await deploy(tw, A.PandexRewardTokenFactory, [], { userFeePercentage: 100 });
+  console.log('reward token factory', rfac.address);
+  pad = await deploy(tw, A.PandexLaunchpad, [treasury, virtualTrx.toString(), virtualToken.toString(), 100, 50, createFee.toString(), migrationFee.toString(), rfac.address, vault.address], { userFeePercentage: 100 });
+  await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'setLaunchpad', [pad.address]);
+  for (const rt of net.rewardTokensV2 ?? []) {
+    try { await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'allowRewardTokenV2', [rt]); console.log('allowed V2 reward token', rt); }
+    catch (e) { console.log('skip V2 reward token', rt, e.message); }
+  }
+  for (const [rt, fee] of net.rewardTokens ?? []) {
+    try { await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'allowRewardToken', [rt, fee]); console.log('allowed reward token', rt, fee); }
+    catch (e) { console.log('skip reward token', rt, e.message); }
+  }
+  console.log('launchpad', pad.address);
+  mig = await deploy(tw, A.PandexV3Migrator, [pad.address, net.v3Factory, net.wtrx, treasury], { userFeePercentage: 100 });
+  console.log('migrator', mig.address);
+  await send(tw, await tw.contract(A.PandexLaunchpad.abi, pad.address), 'setMigrator', [mig.address]);
 
-const vc = await tw.contract(A.PandexRewards.abi, vault.address);
-for (const [rt, min, fee] of net.payoutTerms ?? []) {
-  await send(tw, vc, 'setPayoutTerms', [rt || 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', min.toString(), fee.toString()]);
-  console.log('payout terms', rt || 'TRX', String(min), String(fee));
+  const vc = await tw.contract(A.PandexRewards.abi, vault.address);
+  for (const [rt, min, fee] of net.payoutTerms ?? []) {
+    await send(tw, vc, 'setPayoutTerms', [rt || 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', min.toString(), fee.toString()]);
+    console.log('payout terms', rt || 'TRX', String(min), String(fee));
+  }
 }
 const zap = await deploy(tw, A.PandexZap, [net.v3Factory, net.v2Factory || 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', net.wtrx, pad.address], { userFeePercentage: 100 });
 console.log('zap', zap.address);
