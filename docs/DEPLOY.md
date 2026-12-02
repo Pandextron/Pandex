@@ -1,11 +1,11 @@
 # Deploying Pandex to the Nile testnet + GitHub Pages
 
-> **Live on Nile (v3, 2026-12-01):** launchpad `TLjGP57b1Nd1uXBGCYAH25nTjYrfG3Ks6o`, migrator `TAwhReV4WiHBK2eg7p2KrraRSNB4THuAVp`,
-> rewards vault `TXcoUnd5ArmDKszgeiZjuxNqLQWfPMgWpW`, zap (pay with USDT) `TDeDyQhnhDs268f86DjAbDj2QEV3RUpABM`,
-> keeper `TRh8LyK7fd2F9oqcdu7rn7UUzZwaSPvZzr`, start block `73203388` (all in `contracts/deployments/nile.json`;
-> earlier deployments in `nile-v1.json` / `nile-v2.json`). v3 adds fee admin, burn vault, automatic payouts, pay with
-> USDT and the 90-day guardian pause. `start-nile.cmd` / `.sh` read the addresses from `nile.json`; put the keeper's
-> private key in `backend/data/keeper-key.txt` to run the bot.
+> **Live on Nile (v3 final, 2026-12-02):** launchpad `TNF4bnBnmUnfrmhBYPKDFwDfFCHs94Nrx1`, migrator `TC78nckKkMA8t5SY5oGZGePNVkgPJu43JH`,
+> rewards vault `TQrems9d6sMY9zqhYA7rY9CfvNq1vkwKHm`, zap (pay with USDT) `TTunqdXrmXDVoHwdu6SUbq3QLbTKUzAJMv`,
+> keeper `TRh8LyK7fd2F9oqcdu7rn7UUzZwaSPvZzr`, start block `73219659` (all in `contracts/deployments/nile.json`;
+> earlier deployments in `nile-v1.json`, `nile-v2.json`, `nile-v3a.json`). Adds: community share (burn + holders) can only
+> go up, lock-forever at launch, 90-day guardian pause. `start-nile.cmd` / `.sh` read the addresses from `nile.json`;
+> put the keeper's private key in `backend/data/keeper-key.txt` to run the bot.
 > Reward tokens allowed on Nile: USDT `TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf` (0.05% pool), SUN `TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt` (0.3% pool).
 > In sandboxes behind an HTTPS proxy, run the backend with `NODE_USE_ENV_PROXY=1`.
 
