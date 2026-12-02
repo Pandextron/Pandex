@@ -141,6 +141,12 @@ export function useLaunchpad() {
     [call],
   );
 
+  /** Move a full curve to its SunSwap pool (anyone may call it; Pandex's bot normally does). */
+  const graduate = useCallback(
+    (token: string) => call('graduate(address)', [{ type: 'address', value: token }]),
+    [call],
+  );
+
   const quoteSell = useCallback(
     async (token: string, tokenAmount: bigint) => {
       const r = await tw.transactionBuilder.triggerConstantContract(
@@ -441,7 +447,7 @@ export function useLaunchpad() {
 
   return {
     createTokenPaired, buyWithQuote, buyPairedWithTrx, zapQuote, ensureAllowance,
-    quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, tokenBalance, trxBalance, waitTx, claimable, claimRewards, creatorPot, tw,
+    quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, graduate, tokenBalance, trxBalance, waitTx, claimable, claimRewards, creatorPot, tw,
     adminState, proposeFeeConfig, adminCall, estimateFee, payoutTerms, buyWithToken, zapSpotTrx, read,
   };
 }

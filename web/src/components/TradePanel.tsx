@@ -163,13 +163,7 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
       </Panel>
     );
   }
-  if (token.complete) {
-    return (
-      <Panel title={t('Trade')}>
-        <p className="muted" style={{ marginTop: 0 }}>{t('Bonding curve complete. Graduation to SunSwap V3 is in progress — anyone can trigger it.')}</p>
-      </Panel>
-    );
-  }
+  if (token.complete) return <Graduating token={token} onDone={onTraded} />;
 
   const presets = !payTok
     ? TRX_PRESETS.map((v) => String(v))
@@ -238,6 +232,48 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
               : t('Your TRX is swapped to {s} on SunSwap in the same transaction.', { s: pairTok.symbol }))
           : payTok ? t('USDT is swapped to TRX on SunSwap in the same transaction; the first time, your wallet also asks you to approve USDT.') : ''}
       </p>
+    </Panel>
+  );
+}
+
+/** Curve is full, waiting for the move to SunSwap. The bot graduates it; anyone can press the button if it is slow. */
+function Graduating({ token, onDone }: { token: Token; onDone: () => void }) {
+  const lp = useLaunchpad();
+  const { connected } = useWallet();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [since] = useState(Date.now());
+  const [, tick] = useState(0);
+  useEffect(() => { const id = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(id); }, []);
+  const secs = Math.floor((Date.now() - since) / 1000);
+  const go = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const id = await lp.graduate(token.address);
+      setMsg({ ok: true, text: t('Sent, confirming…') });
+      await lp.waitTx(id);
+      setMsg({ ok: true, text: t('Graduated ✓') });
+      onDone();
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally { setBusy(false); }
+  };
+  return (
+    <Panel title={t('Trade')}>
+      <div className="graduating" role="status" aria-live="polite">
+        <span className="grad-spin" aria-hidden />
+        <div>
+          <b>{t('Graduating to SunSwap…')}</b>
+          <p>{t('The bonding curve is full, so trading is paused for a moment while the liquidity moves to SunSwap and is locked forever. This usually takes under a minute and this page updates by itself.')}</p>
+        </div>
+      </div>
+      {secs > 90 && (
+        <>
+          <p className="dim" style={{ fontSize: 12 }}>{t('Taking longer than usual. Anyone can finish it (you pay the network fee):')}</p>
+          <button className="btn btn-block" disabled={!connected || busy} onClick={go}>{connected ? t('Graduate now') : t('Connect wallet to graduate')}</button>
+        </>
+      )}
+      {msg && <p className={msg.ok ? 'ok' : 'err'} style={{ fontSize: 12, marginBottom: 0 }}>{msg.text}</p>}
     </Panel>
   );
 }

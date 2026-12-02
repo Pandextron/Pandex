@@ -463,4 +463,12 @@ export const ZH: Record<string, string> = {
   "Team key": "团队密钥",
   "Wrong key.": "密钥错误。",
   "Lock": "锁定",
+  "Graduating to SunSwap…": "正在毕业到 SunSwap…",
+  "The bonding curve is full, so trading is paused for a moment while the liquidity moves to SunSwap and is locked forever. This usually takes under a minute and this page updates by itself.": "联合曲线已满，交易暂停片刻，流动性正在转入 SunSwap 并永久锁定。通常不到一分钟，本页面会自动更新。",
+  "Taking longer than usual. Anyone can finish it (you pay the network fee):": "耗时比平时长。任何人都可以完成此操作（需支付网络费）：",
+  "Graduate now": "立即毕业",
+  "Connect wallet to graduate": "连接钱包以完成毕业",
+  "Sent, confirming…": "已发送，确认中…",
+  "Graduated ✓": "已毕业 ✓",
+  "GRADUATING…": "毕业中…",
 };

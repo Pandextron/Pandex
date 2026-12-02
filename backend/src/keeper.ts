@@ -7,6 +7,7 @@ import type { Config } from './config.js';
  *  1. distributeCreatorFees(token) when a token's creator pot passes a threshold (pays creators, holders, burns)
  *  2. PandexRewards.convert(token, minOut) when a token's holder-reward pot (non-TRX rewards) passes a threshold
  *  3. migrator.createPool(token) when a curve passes ~80%, so graduation stays cheap and under TRON's CPU cap
+ *  3b. launchpad.graduate(token) as soon as a curve is full (anyone may call it; this keeps it automatic)
  *  4. launchpad.burnPending(token) when a burn vault may be fired (auto mode, expired hold, inactive admin)
  *  5. rewardToken.payout(holders) for holders whose rewards reached the automatic payout minimum
  *  6. migrator.collectFees(token) for graduated tokens, periodically
@@ -115,6 +116,17 @@ export class Keeper {
           await this.send(mig, 'createPool(address)', [{ type: 'address', value: t.address }], `pre-create pool ${t.address}`);
           this.failures.set(kp, Number.MAX_SAFE_INTEGER); // once is enough (idempotent on-chain anyway)
         } catch (e) { this.fail(kp); this.log('keeper createPool failed', { token: t.address, err: String(e) }); }
+      }
+
+      // 3b. graduate a filled curve (permissionless; simulated first so a race with another caller costs nothing)
+      const kg = 'grad:' + t.address;
+      if (t.complete && !t.migrated && !this.skip(kg)) {
+        try {
+          if (await this.simulate(launchpad, 'graduate(address)', [{ type: 'address', value: t.address }])) {
+            await this.send(launchpad, 'graduate(address)', [{ type: 'address', value: t.address }], `graduate ${t.address}`);
+          }
+          this.failures.set(kg, Date.now() + 60_000); // give the indexer a minute to see Migrated before trying again
+        } catch (e) { this.failures.set(kg, Date.now() + 2 * 60_000); this.log('keeper graduate failed', { token: t.address, err: String(e) }); }
       }
 
       // 4. fire burn vaults that anyone may fire now (simulated first, so held burns are left alone)

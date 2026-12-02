@@ -369,3 +369,11 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .pair-mini { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; font-size: 11px; color: var(--muted); }
 .brand { color: var(--red-hot); }
 .chart-colors { display: inline-flex; gap: 4px; align-items: center; border: 1px solid var(--line-strong); height: 28px; padding: 0 10px; font-size: 11px; }
+/* ---- curve full, waiting for graduation */
+.graduating { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--red-deep); background: var(--red-wash); }
+.graduating b { font: 700 14px var(--font-display); letter-spacing: 0.04em; }
+.graduating p { margin: 4px 0 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.grad-spin { flex: none; width: 18px; height: 18px; margin-top: 2px; border: 2px solid var(--red-deep); border-top-color: var(--red-hot); border-radius: 50%; animation: grad-spin 0.9s linear infinite; }
+@keyframes grad-spin { to { transform: rotate(360deg); } }
+.chip-pulse { animation: chip-pulse 1.4s ease-in-out infinite; }
+@keyframes chip-pulse { 50% { opacity: 0.45; } }

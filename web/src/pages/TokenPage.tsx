@@ -50,6 +50,7 @@ export function TokenPage() {
                 <span className="mono" style={{ color: 'var(--red-hot)', fontSize: 16 }}>${tk.symbol}</span>
                 {pairTok && <span className="chip pair-chip" title={t('Price, fees and rewards in {s}', { s: pairTok.symbol })}><TokenLogo tok={pairTok} size={14} /> {t('Paired with {s}', { s: pairTok.symbol })}</span>}
                 {tk.migrated && <span className="chip chip-red">{t('GRADUATED · LP LOCKED')}</span>}
+                {tk.complete && !tk.migrated && <span className="chip chip-red chip-pulse">{t('GRADUATING…')}</span>}
                 {tk.admin && !tk.admin.feeAdmin && <span className="chip" title={t('Where fees go can never change')}>🔒 {t('FEES LOCKED')}</span>}
                 {tk.admin?.feeAdmin && <span className="chip" title={t('The fee manager can change wallets, but the burn + holder share can never be lowered')}>🛡 {t("COMMUNITY SHARE CAN'T DROP")}</span>}
                 {tk.admin?.pendingFeeConfig && (
