@@ -11,6 +11,7 @@ interface IRewardTokenFactory {
 interface IPandexRewards {
     function isAllowed(address rewardToken) external view returns (bool);
     function deposit(address token) external payable;
+    function depositQuote(address token, uint256 amount) external;
 }
 
 interface IMigratorBuyback {
@@ -123,6 +124,7 @@ contract PandexLaunchpad {
 
     address public owner;
     address public migrator; // settable once
+    address public router;   // PandexRouter, settable once: may sell to the curve for the wallet that called it
     bool public creationPaused;
 
     /// @notice Beta safety brake. The guardian (a multisig) can pause trading, launches, graduation and burns
@@ -158,6 +160,7 @@ contract PandexLaunchpad {
     );
     event CurveComplete(address indexed token);
     event Migrated(address indexed token, address pool, uint256 trxAmount, uint256 tokenAmount);
+    event RouterSet(address router);
     event CreatorFeesDistributed(address indexed token, uint256 toRecipients, uint256 toBurn);
     event CreatorFeePaid(address indexed token, address indexed recipient, uint256 amount);
     event BuybackBurn(address indexed token, uint256 trxSpent, uint256 tokensBurned);
@@ -276,7 +279,7 @@ contract PandexLaunchpad {
     /// @notice Launch a token paired with an allowlisted quote token (e.g. JST): the curve, fees, burns and
     ///         holder rewards are all in that token. The launch fee is still paid in TRX (msg.value).
     ///         `quoteIn` (approve first) makes an optional first buy in the same transaction.
-    ///         Holder rewards of a paired token are paid in its quote token.
+    ///         Holder rewards: in the pair coin itself (no swap), in TRX, or in any allowlisted coin (the vault swaps).
     function createTokenPaired(
         string calldata name_,
         string calldata symbol_,
@@ -285,6 +288,7 @@ contract PandexLaunchpad {
         uint16[] calldata recipientBps,
         uint16 burnBps,
         uint16 holderBps,
+        address rewardToken,
         uint256 minHolderBalance,
         address quote,
         uint256 quoteIn,
@@ -294,7 +298,8 @@ contract PandexLaunchpad {
     ) external payable nonReentrant whenNotPaused beforeDeadline(deadline) returns (address token, uint256 bought) {
         require(quote != address(0) && quoteVirtual[quote] != 0, "quote not allowed");
         require(msg.value == createFee, "create fee");
-        return _createToken(name_, symbol_, metadataHash, recipients, recipientBps, burnBps, holderBps, quote, minHolderBalance, minTokensOut, lockFees, quote, quoteIn);
+        // rewardToken: the pair coin itself (paid directly), TRX (address(0)) or any allowlisted coin (vault converts)
+        return _createToken(name_, symbol_, metadataHash, recipients, recipientBps, burnBps, holderBps, rewardToken, minHolderBalance, minTokensOut, lockFees, quote, quoteIn);
     }
 
     function _createToken(
@@ -316,8 +321,8 @@ contract PandexLaunchpad {
         require(msg.value >= createFee, "create fee");
         FeeConfig memory fc = _validateFeeConfig(recipients, recipientBps, burnBps, holderBps);
         if (holderBps > 0) {
-            // paired tokens pay holders in their quote token (no conversion needed)
-            require(address(rewardTokenFactory) != address(0) && (quote != address(0) || rewardsVault.isAllowed(rewardToken)), "reward token");
+            // any allowlisted reward coin (the vault converts); a paired token may also pay its own pair coin directly
+            require(address(rewardTokenFactory) != address(0) && ((quote != address(0) && rewardToken == quote) || rewardsVault.isAllowed(rewardToken)), "reward token");
             require(minHolderBalance <= TOTAL_SUPPLY / 100, "min balance"); // at most 1% of supply
         }
         token = _launch(name_, symbol_, metadataHash, fc, rewardToken, minHolderBalance, quote);
@@ -406,6 +411,23 @@ contract PandexLaunchpad {
         beforeDeadline(deadline)
         returns (uint256 trxOut)
     {
+        return _sell(token, msg.sender, tokenAmount, minTrxOut, msg.sender);
+    }
+
+    /// @notice The router sells for the wallet that called it (pay-out in TRX/USDT/any coin happens in the router).
+    ///         Only the set-once router may call this; proceeds go to the router, which forwards them to `seller`.
+    function sellFor(address token, address seller, uint256 tokenAmount, uint256 minOut, uint256 deadline)
+        external
+        nonReentrant
+        whenNotPaused
+        beforeDeadline(deadline)
+        returns (uint256 out)
+    {
+        require(msg.sender == router && router != address(0), "router");
+        return _sell(token, seller, tokenAmount, minOut, msg.sender);
+    }
+
+    function _sell(address token, address seller, uint256 tokenAmount, uint256 minTrxOut, address payTo) internal returns (uint256 trxOut) {
         Curve storage c = curves[token];
         require(c.creator != address(0), "unknown token");
         require(!c.complete, "curve complete");
@@ -425,9 +447,9 @@ contract PandexLaunchpad {
         c.sold -= uint128(tokenAmount);
         _accrueFee(token, fee);
 
-        require(PandexToken(token).transferFrom(msg.sender, address(this), tokenAmount), "pull");
-        emit Trade(token, msg.sender, false, trxOut, tokenAmount, fee, c.vTrx, c.vToken);
-        _payQuote(quoteOf[token], msg.sender, trxOut);
+        require(PandexToken(token).transferFrom(seller, address(this), tokenAmount), "pull");
+        emit Trade(token, seller, false, trxOut, tokenAmount, fee, c.vTrx, c.vToken);
+        _payQuote(quoteOf[token], payTo, trxOut);
     }
 
     // ---------------------------------------------------------------- graduation
@@ -490,10 +512,14 @@ contract PandexLaunchpad {
 
         address q = quoteOf[token];
         if (toHolders > 0) {
-            if (q != address(0)) {
-                // paired: holders are paid in the quote token directly
+            if (q != address(0) && rewardTokenOf[token] == q) {
+                // paired, rewards in the pair coin: paid to holders directly (no swap)
                 _payQuote(q, token, toHolders);
                 IRewardToken(token).notifyRewards(toHolders);
+            } else if (q != address(0)) {
+                // paired, rewards in another coin: the vault swaps the pair coin into it
+                _payQuote(q, address(rewardsVault), toHolders);
+                rewardsVault.depositQuote(token, toHolders);
             } else if (rewardTokenOf[token] == address(1)) {
                 IRewardToken(token).distributeTRX{value: toHolders}();
             } else {
@@ -764,6 +790,13 @@ contract PandexLaunchpad {
         require(migrator == address(0) && m != address(0), "migrator locked");
         migrator = m;
         emit MigratorSet(m);
+    }
+
+    /// @notice Set the trading router ONCE. It can only sell for the wallet that called it (see sellFor).
+    function setRouter(address r) external onlyOwner {
+        require(router == address(0) && r != address(0), "router locked");
+        router = r;
+        emit RouterSet(r);
     }
 
     // ---------------------------------------------------------------- guardian (beta only)

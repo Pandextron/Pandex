@@ -31,6 +31,17 @@ async function main() {
     migrationFeeSun: Number((await pad.migrationFee().call()).toString()),
   };
 
+  // WTRX: the other side of graduated TRX tokens' pools (read from the router, or the migrator on older setups).
+  let wtrxHex: string | null = null;
+  for (const c of [config.ZAP_ADDRESS, config.MIGRATOR_ADDRESS]) {
+    if (!c || wtrxHex) continue;
+    try {
+      const r = await tw.transactionBuilder.triggerConstantContract(c, 'wtrx()', {}, [], config.LAUNCHPAD_ADDRESS);
+      const h = r.constant_result?.[0];
+      if (h && !/^0+$/.test(h)) wtrxHex = h.slice(-40).toLowerCase();
+    } catch { /* not available */ }
+  }
+
   // Quote tokens of paired curves: TRX value of one whole token, refreshed every minute from the zap's route.
   const pairList: { address: string; decimals: number }[] = [];
   if (config.REWARD_TOKENS_FILE) for (const t of JSON.parse(fs.readFileSync(config.REWARD_TOKENS_FILE, 'utf8')) as { address: string; decimals: number; pair?: boolean }[]) if (t.pair) pairList.push(t);
@@ -67,6 +78,9 @@ async function main() {
     initialVTrx,
     initialVToken,
     quoteRate,
+    router: config.ZAP_ADDRESS,
+    migrator: config.MIGRATOR_ADDRESS,
+    wtrxHex: wtrxHex ?? undefined,
   });
   const logRef: { log: (msg: string, extra?: object) => void } = { log: (m, e) => console.log(m, e ?? '') };
   const monitor = config.MONITOR_ENABLED ? new Monitor(db, config, indexer, (m, e) => logRef.log(m, e)) : undefined;

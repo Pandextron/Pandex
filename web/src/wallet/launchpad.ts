@@ -325,48 +325,6 @@ export function useLaunchpad() {
     [read],
   );
 
-  // ---------------------------------------------------------------- pay with a token (zap)
-  /** Approve (once) and buy with an allowlisted token such as USDT. Returns the buy txid. */
-  const buyWithToken = useCallback(
-    async (zap: string, inToken: string, amountRaw: bigint, token: string, minTrx: bigint, minTokensOut: bigint, onStep?: (s: string) => void) => {
-      if (!address) throw new Error(t('Connect a wallet first'));
-      const allowance = BigInt('0x' + ((await read(inToken, 'allowance(address,address)', [{ type: 'address', value: address }, { type: 'address', value: zap }], address)) || '0'));
-      if (allowance < amountRaw) {
-        onStep?.(t('Approve the token in your wallet (one time)…'));
-        const id = await callOn(inToken, 'approve(address,uint256)', [{ type: 'address', value: zap }, { type: 'uint256', value: (2n ** 256n - 1n).toString() }]);
-        await waitTx(id);
-      }
-      onStep?.(t('Confirm the buy in your wallet…'));
-      return callOn(zap, 'buyWithToken(address,uint256,address,uint256,uint256,uint256)', [
-        { type: 'address', value: inToken },
-        { type: 'uint256', value: amountRaw.toString() },
-        { type: 'address', value: token },
-        { type: 'uint256', value: minTrx.toString() },
-        { type: 'uint256', value: minTokensOut.toString() },
-        { type: 'uint256', value: deadline() },
-      ]);
-    },
-    [address, callOn, read, waitTx],
-  );
-
-  /** Spot TRX out for `amountRaw` of inToken through the zap's pool (before fees/impact). */
-  const zapSpotTrx = useCallback(
-    async (zap: string, inToken: string, amountRaw: bigint) => {
-      const [fHex, wHex, feeHex] = await Promise.all([read(zap, 'factory()'), read(zap, 'wtrx()'), read(zap, 'routeFee(address)', [{ type: 'address', value: inToken }])]);
-      const fee = Number(BigInt('0x' + (feeHex || '0')));
-      if (!fee) throw new Error(t('Paying with this token is not enabled'));
-      const wtrx = asAddr(wHex);
-      const pool = asAddr(await read(asAddr(fHex), 'getPool(address,address,uint24)', [{ type: 'address', value: inToken }, { type: 'address', value: wtrx }, { type: 'uint24', value: fee }]));
-      const s0 = await read(pool, 'slot0()');
-      const t0 = asAddr(await read(pool, 'token0()'));
-      const sqrtP = BigInt('0x' + word(s0, 0));
-      const Q192 = 2n ** 192n;
-      const out = t0 === inToken ? (amountRaw * sqrtP * sqrtP) / Q192 : (amountRaw * Q192) / (sqrtP * sqrtP);
-      return (out * (1_000_000n - BigInt(fee))) / 1_000_000n; // minus the pool fee
-    },
-    [read],
-  );
-
   // ---------------------------------------------------------------- pairing
   /** Make sure `spender` may pull `amount` of `token` from the wallet (one approval, max amount). */
   const ensureAllowance = useCallback(
@@ -387,7 +345,7 @@ export function useLaunchpad() {
       validateFeeRouting(fees);
       if (quoteIn > 0n) await ensureAllowance(quote, config.launchpad, quoteIn, onStep);
       return call(
-        'createTokenPaired(string,string,bytes32,address[],uint16[],uint16,uint16,uint256,address,uint256,uint256,uint256,bool)',
+        'createTokenPaired(string,string,bytes32,address[],uint16[],uint16,uint16,address,uint256,address,uint256,uint256,uint256,bool)',
         [
           { type: 'string', value: name },
           { type: 'string', value: symbol },
@@ -396,6 +354,8 @@ export function useLaunchpad() {
           { type: 'uint16[]', value: fees.recipients.map((r) => r.bps) },
           { type: 'uint16', value: fees.burnBps },
           { type: 'uint16', value: fees.holderBps ?? 0 },
+          // reward coin: the pair coin itself (default, no swap), TRX, or any allowlisted coin
+          { type: 'address', value: !fees.rewardToken || fees.rewardToken === quote ? quote : fees.rewardToken === 'TRX' ? ZERO_ADDRESS : fees.rewardToken },
           { type: 'uint256', value: (BigInt(Math.floor(fees.minHolderTokens ?? 0)) * 10n ** 18n).toString() },
           { type: 'address', value: quote },
           { type: 'uint256', value: quoteIn.toString() },
@@ -424,31 +384,72 @@ export function useLaunchpad() {
     [call, ensureAllowance],
   );
 
-  /** Buy a paired token with TRX: the zap swaps TRX to the pair token on SunSwap in the same transaction. */
-  const buyPairedWithTrx = useCallback(
-    (zap: string, token: string, trxIn: number, minQuote: bigint, minTokensOut: bigint) =>
-      callOn(zap, 'buyPairedWithTRX(address,uint256,uint256,uint256)', [
-        { type: 'address', value: token },
-        { type: 'uint256', value: minQuote.toString() },
-        { type: 'uint256', value: minTokensOut.toString() },
-        { type: 'uint256', value: deadline() },
-      ], Math.floor(trxIn * SUN)),
-    [callOn],
-  );
+  // ---------------------------------------------------------------- router (any coin in / out, graduated tokens)
+  const coinArg = (c: string) => (c === 'TRX' ? ZERO_ADDRESS : c);
 
-  /** Spot quote through the zap's SunSwap route: TRX -> token (fromTrx) or token -> TRX. Raw units. */
-  const zapQuote = useCallback(
-    async (zap: string, token: string, amountIn: bigint, fromTrx: boolean) => {
-      const h = await read(zap, fromTrx ? 'quoteTrxToToken(address,uint256)' : 'quoteTokenToTrx(address,uint256)', [{ type: 'address', value: token }, { type: 'uint256', value: amountIn.toString() }]);
+  /** Spot estimate along the router's route (raw units in and out; 'TRX' for TRX). Before price impact. */
+  const routerQuote = useCallback(
+    async (router: string, coinIn: string, coinOut: string, amountIn: bigint) => {
+      if (coinIn === coinOut) return amountIn;
+      const h = await read(router, 'quote(address,address,uint256)', [{ type: 'address', value: coinArg(coinIn) }, { type: 'address', value: coinArg(coinOut) }, { type: 'uint256', value: amountIn.toString() }]);
       return BigInt('0x' + (h || '0'));
     },
     [read],
   );
 
+  /** The coins a router trade passes through (WTRX shown as TRX by the caller). */
+  const routerPath = useCallback(
+    async (router: string, coinIn: string, coinOut: string) => {
+      const h = await read(router, 'path(address,address)', [{ type: 'address', value: coinArg(coinIn) }, { type: 'address', value: coinArg(coinOut) }]);
+      if (!h || h.length < 128) return [];
+      const n = Number(BigInt('0x' + h.slice(64, 128)));
+      return Array.from({ length: n }, (_, i) => asAddr(h.slice(128 + i * 64, 192 + i * 64)));
+    },
+    [read],
+  );
+
+  /** Buy `token` paying `amountRaw` of `payCoin` ('TRX' or an address; approve once for tokens). */
+  const routerBuy = useCallback(
+    async (router: string, token: string, payCoin: string, amountRaw: bigint, minTokensOut: bigint, onStep?: (s: string) => void) => {
+      if (payCoin !== 'TRX') await ensureAllowance(payCoin, router, amountRaw, onStep);
+      onStep?.(t('Confirm the buy in your wallet…'));
+      return callOn(router, 'buy(address,address,uint256,uint256,uint256)', [
+        { type: 'address', value: token },
+        { type: 'address', value: coinArg(payCoin) },
+        { type: 'uint256', value: payCoin === 'TRX' ? '0' : amountRaw.toString() },
+        { type: 'uint256', value: minTokensOut.toString() },
+        { type: 'uint256', value: deadline() },
+      ], payCoin === 'TRX' ? Number(amountRaw) : 0);
+    },
+    [callOn, ensureAllowance],
+  );
+
+  /** Sell `amount` of `token` for `outCoin`. Before graduation no approve is needed; after, approve the router once. */
+  const routerSell = useCallback(
+    async (router: string, token: string, amount: bigint, outCoin: string, minOut: bigint, graduated: boolean, onStep?: (s: string) => void) => {
+      if (graduated) await ensureAllowance(token, router, amount, onStep);
+      onStep?.(t('Confirm the sale in your wallet…'));
+      return callOn(router, 'sell(address,uint256,address,uint256,uint256)', [
+        { type: 'address', value: token },
+        { type: 'uint256', value: amount.toString() },
+        { type: 'address', value: coinArg(outCoin) },
+        { type: 'uint256', value: minOut.toString() },
+        { type: 'uint256', value: deadline() },
+      ]);
+    },
+    [callOn, ensureAllowance],
+  );
+
+  /** Spot quote TRX -> token (fromTrx) or token -> TRX through the router. Raw units. */
+  const zapQuote = useCallback(
+    (router: string, token: string, amountIn: bigint, fromTrx: boolean) => routerQuote(router, fromTrx ? 'TRX' : token, fromTrx ? token : 'TRX', amountIn),
+    [routerQuote],
+  );
+
   return {
-    createTokenPaired, buyWithQuote, buyPairedWithTrx, zapQuote, ensureAllowance,
+    createTokenPaired, buyWithQuote, zapQuote, ensureAllowance, routerQuote, routerPath, routerBuy, routerSell,
     quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, graduate, tokenBalance, trxBalance, waitTx, claimable, claimRewards, creatorPot, tw,
-    adminState, proposeFeeConfig, adminCall, estimateFee, payoutTerms, buyWithToken, zapSpotTrx, read,
+    adminState, proposeFeeConfig, adminCall, estimateFee, payoutTerms, read,
   };
 }
 

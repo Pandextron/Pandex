@@ -94,15 +94,19 @@ export class Keeper {
         } catch (e) { this.fail(kd); this.log('keeper distribute failed', { token: t.address, err: String(e) }); }
       }
 
-      // 2. convert holder rewards for token-denominated reward tokens
+      // 2. convert holder rewards when holders are paid in another coin than the fees arrive in
+      //    (TRX curve -> USDT/SUN/BTC..., or a paired curve -> TRX/another coin); the vault routes it.
       const vault = this.cfg.REWARDS_VAULT_ADDRESS;
       const kc = 'conv:' + t.address;
-      if (vault && !t.quote && t.holder_bps > 0 && t.reward_token && t.reward_token !== 'TRX' && !this.skip(kc)) {
+      const feeCoin = t.quote ?? 'TRX';
+      const rewardCoin = t.reward_token ?? 'TRX';
+      if (vault && t.holder_bps > 0 && rewardCoin !== feeCoin && !this.skip(kc)) {
         try {
           const pot = BigInt('0x' + ((await this.read(vault, 'pot(address)', [{ type: 'address', value: t.address }])) || '0'));
-          if (Number(pot) / SUN >= this.cfg.KEEPER_CONVERT_MIN_TRX) {
-            const minOut = await this.minOutFor(vault, t.reward_token, pot);
-            await this.send(vault, 'convert(address,uint256)', [{ type: 'address', value: t.address }, { type: 'uint256', value: minOut.toString() }], `convert ${t.address} (${Number(pot) / SUN} TRX)`);
+          const potTrx = toTrx(t, pot);
+          if (pot > 0n && potTrx >= this.cfg.KEEPER_CONVERT_MIN_TRX) {
+            const minOut = await this.minOutFor(vault, t.address, rewardCoin, pot);
+            await this.send(vault, 'convert(address,uint256)', [{ type: 'address', value: t.address }, { type: 'uint256', value: minOut.toString() }], `convert ${t.address} (${potTrx.toFixed(2)} TRX worth)`);
             this.soon('payout:' + t.address, this.cfg.KEEPER_PAYOUT_EVERY_MS);
           }
         } catch (e) { this.fail(kc); this.log('keeper convert failed', { token: t.address, err: String(e) }); }
@@ -197,27 +201,18 @@ export class Keeper {
     }
   }
 
-  /** 95% of the vault's spot quote for the reward token's route (V2 pair or V3 pool); protects conversions from sandwiching. */
-  private async minOutFor(vault: string, rewardToken: string, trxIn: bigint): Promise<bigint> {
-    const hex = await this.read(vault, 'quote(address,uint256)', [{ type: 'address', value: rewardToken }, { type: 'uint256', value: trxIn.toString() }]).catch(() => '');
-    let out = BigInt('0x' + (hex || '0'));
-    if (out === 0n) out = await this.v3SpotOut(vault, rewardToken, trxIn); // older vaults (V3 only, no quote())
-    if (out === 0n) throw new Error('no quote for ' + rewardToken);
+  /** 95% of the vault's spot quote for converting the token's pot (router route, any number of hops); protects
+   *  conversions from sandwiching. Falls back to the older TRX-only quote(rewardToken, trxIn). */
+  private async minOutFor(vault: string, token: string, rewardCoin: string, pot: bigint): Promise<bigint> {
+    let out = 0n;
+    const hex = await this.read(vault, 'quoteConvert(address)', [{ type: 'address', value: token }]).catch(() => '');
+    if (hex && hex.length >= 128) out = BigInt('0x' + hex.slice(64, 128));
+    if (out === 0n && rewardCoin !== 'TRX') {
+      const h2 = await this.read(vault, 'quote(address,uint256)', [{ type: 'address', value: rewardCoin }, { type: 'uint256', value: pot.toString() }]).catch(() => '');
+      out = BigInt('0x' + (h2 || '0'));
+    }
+    if (out === 0n) throw new Error('no quote for ' + token);
     return (out * 95n) / 100n;
   }
 
-  /** Spot output from the reward token's V3 pool (for vaults deployed before quote() existed). */
-  private async v3SpotOut(vault: string, rewardToken: string, trxIn: bigint): Promise<bigint> {
-    const factory = TronWeb.address.fromHex('41' + (await this.read(vault, 'factory()')).slice(-40));
-    const wtrx = TronWeb.address.fromHex('41' + (await this.read(vault, 'wtrx()')).slice(-40));
-    const fee = Number(BigInt('0x' + ((await this.read(vault, 'rewardPoolFee(address)', [{ type: 'address', value: rewardToken }])) || '0')));
-    if (!fee) return 0n;
-    const pool = TronWeb.address.fromHex('41' + (await this.read(factory, 'getPool(address,address,uint24)', [{ type: 'address', value: rewardToken }, { type: 'address', value: wtrx }, { type: 'uint24', value: fee }])).slice(-40));
-    const c = this.tw.contract(POOL_ABI as never, pool);
-    const s0 = await c.slot0().call();
-    const sqrtP = BigInt(String(s0[0] ?? s0.sqrtPriceX96));
-    const t0 = TronWeb.address.fromHex(String(await c.token0().call()));
-    const Q192 = 2n ** 192n;
-    return t0 === wtrx ? (trxIn * sqrtP * sqrtP) / Q192 : (trxIn * Q192) / (sqrtP * sqrtP);
-  }
 }

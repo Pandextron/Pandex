@@ -377,3 +377,8 @@ button.link:disabled { color: var(--dim); cursor: default; }
 @keyframes grad-spin { to { transform: rotate(360deg); } }
 .chip-pulse { animation: chip-pulse 1.4s ease-in-out infinite; }
 @keyframes chip-pulse { 50% { opacity: 0.45; } }
+/* ---- trade panel coin choice */
+.coin-pick { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.coin-opt { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px 0 5px; background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--text); font: 600 12px var(--font-mono); cursor: pointer; }
+.coin-opt:hover { border-color: var(--muted); }
+.coin-opt.on { border-color: var(--red); background: var(--red-wash); }

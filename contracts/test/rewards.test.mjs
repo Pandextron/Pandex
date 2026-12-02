@@ -62,14 +62,18 @@ before(async () => {
   await send(owner, w, 'approve', [helper, (2n ** 255n).toString()]);
   await send(owner, await owner.contract(A.V3LiquidityHelper.abi, helper), 'addFullRange', [poolAddr, (50_000_000_000n).toString()]);
 
-  vaultAddr = (await deploy(owner, A.PandexRewards, [factoryAddr, ZERO, wtrxAddr, owner.defaultAddress.base58])).address;
+  vaultAddr = (await deploy(owner, A.PandexRewards, [owner.defaultAddress.base58])).address;
   const rfac = (await deploy(owner, A.PandexRewardTokenFactory, [])).address;
   padAddr = (await deploy(owner, A.PandexLaunchpad, [treasury, (1_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (10n * SUN).toString(), rfac, vaultAddr], { userFeePercentage: 1 })).address;
   migAddr = (await deploy(owner, A.PandexV3Migrator, [padAddr, factoryAddr, wtrxAddr, treasury])).address;
+  const router = (await deploy(owner, A.PandexRouter, [factoryAddr, ZERO, wtrxAddr, ZERO, padAddr, 10000])).address;
+  await send(owner, await owner.contract(A.PandexRouter.abi, router), 'setRoute', [tusdAddr, 1, 3000, wtrxAddr]);
   const v = await owner.contract(A.PandexRewards.abi, vaultAddr);
   await send(owner, v, 'setLaunchpad', [padAddr]);
-  await send(owner, v, 'allowRewardToken', [tusdAddr, 3000]);
+  await send(owner, v, 'setRouter', [router]);
+  await send(owner, v, 'allowRewardToken', [tusdAddr, true]);
   await send(owner, await pad(owner), 'setMigrator', [migAddr]);
+  await send(owner, await pad(owner), 'setRouter', [router]);
 });
 
 test('TRX rewards: only holders above the minimum earn; claim pays them; curve earns nothing', async () => {
@@ -159,15 +163,19 @@ test('V2 route: rewards in a memecoin whose liquidity is on a SunSwap V2 pair', 
   await send(owner, w, 'transfer', [pairAddr, (100_000n * SUN).toString()]); // 100k TRX  -> 30 MEME per TRX
   await send(owner, await owner.contract(V2P.abi, pairAddr), 'mint', [owner.defaultAddress.base58]);
 
-  const vault2 = (await deploy(owner, A.PandexRewards, [factoryAddr, v2f, wtrxAddr, owner.defaultAddress.base58])).address;
+  const vault2 = (await deploy(owner, A.PandexRewards, [owner.defaultAddress.base58])).address;
   const rfac2 = (await deploy(owner, A.PandexRewardTokenFactory, [])).address;
   const pad2 = (await deploy(owner, A.PandexLaunchpad, [treasury, (1_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (10n * SUN).toString(), rfac2, vault2], { userFeePercentage: 1 })).address;
+  const router2 = (await deploy(owner, A.PandexRouter, [factoryAddr, v2f, wtrxAddr, ZERO, pad2, 10000])).address;
+  const ro = await owner.contract(A.PandexRouter.abi, router2);
+  await assert.rejects(send(owner, ro, 'setRoute', [tusdAddr, 2, 0, wtrxAddr]), /no market|REVERT/, 'needs an existing V2 pair');
+  await send(owner, ro, 'setRoute', [meme, 2, 0, wtrxAddr]);
   const v = await owner.contract(A.PandexRewards.abi, vault2);
   await send(owner, v, 'setLaunchpad', [pad2]);
-  await assert.rejects(send(owner, v, 'allowRewardTokenV2', [tusdAddr]), /no pair|REVERT/, 'needs an existing V2 pair');
-  await send(owner, v, 'allowRewardTokenV2', [meme]);
+  await send(owner, v, 'setRouter', [router2]);
+  await assert.rejects(send(owner, v, 'allowRewardToken', [tusdAddr, true]), /no route|REVERT/, 'reward coins need a route');
+  await send(owner, v, 'allowRewardToken', [meme, true]);
   assert.equal(await v.isAllowed(meme).call(), true);
-  assert.equal(Number(await v.rewardPoolFee(meme).call()), 0, 'not a V3 route');
 
   const p2 = await alice.contract(A.PandexLaunchpad.abi, pad2);
   const r = await send(alice, p2, 'createToken', ['Meme Panda', 'MEMEP', '0x' + '99'.repeat(32), [], [], 0, 5000, meme, (1_000n * E18).toString(), 0, deadline()], { callValue: Number(20n * SUN) });

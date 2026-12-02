@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { DB } from './db.js';
 import { getMeta, setMeta, tx } from './db.js';
-import { TronClient, decodeLog, launchpadIface, tokenIface, toBase58, toHex20, type TxInfo } from './chain.js';
+import { TronClient, decodeLog, launchpadIface, poolIface, routerIface, tokenIface, toBase58, toHex20, type TxInfo } from './chain.js';
 
 const E18 = 10n ** 18n;
 const SUN = 1_000_000;
@@ -29,7 +29,16 @@ export interface IndexerOptions {
   initialVToken: bigint;
   /** TRX value of one whole quote token and its decimals (paired curves); null while unknown. */
   quoteRate?: (quote: string) => { trxPerWhole: number; decimals: number } | null;
+  /** Pandex router (its RouterTrade event names the real trader of a pool swap) and migrator (its pool swaps are
+   *  buyback-and-burn, recorded like curve buybacks: trader = launchpad, excluded from organic volume). */
+  router?: string;
+  migrator?: string;
+  /** WTRX (20-byte hex): the other side of a graduated TRX token's pool. */
+  wtrxHex?: string;
 }
+
+/** A graduated token's locked SunSwap pool. */
+interface PoolInfo { token: string; tokenIs0: boolean }
 
 export interface PendingTrade {
   token: string; trader: string; isBuy: boolean; trx: string; tokens: string; fee: string;
@@ -57,6 +66,9 @@ export class Indexer extends EventEmitter {
   private launchpadHex: string;
   private knownTokens = new Set<string>(); // 20-byte hex
   private quoteOfToken = new Map<string, string>(); // paired token (base58) => quote (base58)
+  private pools = new Map<string, PoolInfo>(); // graduated pool (20-byte hex) => token
+  private routerHex: string | null;
+  private migratorHex: string | null;
   /** Not-yet-final blocks between the indexed (solidified) cursor and the chain head. Re-read on every
    *  refresh and never written to the DB, so a replaced block simply disappears on the next refresh. */
   private pending = new Map<number, PendingBlock>();
@@ -67,9 +79,12 @@ export class Indexer extends EventEmitter {
   constructor(private db: DB, private client: TronClient, private opts: IndexerOptions) {
     super();
     this.launchpadHex = toHex20(opts.launchpad);
-    for (const r of db.prepare('SELECT address, quote FROM tokens').all() as { address: string; quote: string | null }[]) {
+    this.routerHex = opts.router ? toHex20(opts.router) : null;
+    this.migratorHex = opts.migrator ? toHex20(opts.migrator) : null;
+    for (const r of db.prepare('SELECT address, quote, pool, pool_token0 FROM tokens').all() as { address: string; quote: string | null; pool: string | null; pool_token0: number | null }[]) {
       this.knownTokens.add(toHex20(r.address));
       if (r.quote) this.quoteOfToken.set(r.address, r.quote);
+      if (r.pool && r.pool_token0 !== null) this.pools.set(toHex20(r.pool), { token: r.address, tokenIs0: r.pool_token0 === 1 });
     }
   }
 
@@ -203,15 +218,67 @@ export class Indexer extends EventEmitter {
     return priceTrx(this.opts.initialVTrx, this.opts.initialVToken);
   }
 
+  /** A trade in a graduated token's pool: recorded like a curve trade so the chart, trades and volume continue. */
+  private onPoolSwap(p: PoolInfo, a: Record<string, unknown>, routerUser: Map<string, string>, ctx: { txId: string; logIndex: number; block: number; ts: number }) {
+    const a0 = BigInt(String(a.amount0)), a1 = BigInt(String(a.amount1));
+    const tokDelta = p.tokenIs0 ? a0 : a1; // pool's view: negative = paid out
+    const qDelta = p.tokenIs0 ? a1 : a0;
+    if (tokDelta === 0n || qDelta === 0n) return null;
+    const isBuy = tokDelta < 0n;
+    const tokenAmount = tokDelta < 0n ? -tokDelta : tokDelta;
+    const quoteAmount = qDelta < 0n ? -qDelta : qDelta;
+    const recipient = String(a.recipient).toLowerCase().replace(/^0x/, '');
+    const BURN_HEX = '000000000000000000000000000000000000dead';
+    const isBuyback = (this.migratorHex !== null && recipient.endsWith(this.migratorHex)) || recipient.endsWith(BURN_HEX);
+    const trader = isBuyback ? this.opts.launchpad : routerUser.get(p.token) ?? toBase58('0x' + recipient.slice(-40));
+    // Price after the swap from sqrtPriceX96: token1 per token0 = (s / 2^96)^2 in raw units.
+    const s = BigInt(String(a.sqrtPriceX96));
+    const q = this.quoteOfToken.get(p.token);
+    const qDec = q ? this.opts.quoteRate?.(q)?.decimals ?? 18 : 6;
+    const raw1per0 = Number((s * s * 1_000_000_000_000n) >> 192n) / 1e12;
+    const quotePerRawToken = p.tokenIs0 ? raw1per0 : raw1per0 > 0 ? 1 / raw1per0 : 0;
+    const priceQuote = (quotePerRawToken * 1e18) / 10 ** qDec; // quote per whole token
+    const rate = q ? this.opts.quoteRate?.(q)?.trxPerWhole ?? 0 : 1;
+    const price = priceQuote * rate;
+    const trxEq = this.trxEquiv(p.token, quoteAmount);
+    const res = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO trades(tx_id, log_index, token, trader, is_buy, trx_amount, token_amount, fee, price_trx, block, ts, trx_equiv, fee_equiv)
+         VALUES (?, ?, ?, ?, ?, ?, ?, '0', ?, ?, ?, ?, '0')`,
+      )
+      .run(ctx.txId, ctx.logIndex, p.token, trader, isBuy ? 1 : 0, quoteAmount.toString(), tokenAmount.toString(), price, ctx.block, ctx.ts, trxEq.toString());
+    if (res.changes === 0) return null;
+    this.db.prepare(
+      `UPDATE tokens SET price_trx = ?, price_quote = ?, mcap_trx = ?, volume_trx = volume_trx + ?, trades = trades + 1, last_trade_at = ? WHERE address = ?`,
+    ).run(price, q ? priceQuote : null, price * TOTAL_SUPPLY_TOKENS, isBuyback ? 0 : Number(trxEq) / SUN, ctx.ts, p.token);
+    return { type: 'trade', token: p.token, trader, isBuy, trx: trxEq.toString(), tokens: tokenAmount.toString(), price, ts: ctx.ts, txId: ctx.txId, dex: true };
+  }
+
   private applyBlock(block: number, infos: TxInfo[]) {
     const out: Array<Record<string, unknown>> = [];
     tx(this.db, () => {
       for (const info of infos) {
         if (info.receipt?.result && info.receipt.result !== 'SUCCESS') continue;
         const logs = info.log ?? [];
+        // The router names the wallet behind pool swaps it made in this transaction.
+        const routerUser = new Map<string, string>(); // token base58 => user base58
+        if (this.routerHex) for (const log of logs) {
+          if (log.address.toLowerCase() !== this.routerHex) continue;
+          const ev = decodeLog(routerIface, log);
+          if (ev?.name === 'RouterTrade') routerUser.set(toBase58(ev.args.token as string), toBase58(ev.args.user as string));
+        }
         logs.forEach((log, i) => {
           const addr = log.address.toLowerCase();
           const ts = info.blockTimeStamp;
+          const pool = this.pools.get(addr);
+          if (pool) {
+            const ev = decodeLog(poolIface, log);
+            if (ev?.name === 'Swap') {
+              const r = this.onPoolSwap(pool, ev.args, routerUser, { txId: info.id, logIndex: i, block, ts });
+              if (r) out.push(r);
+            }
+            return;
+          }
           if (addr === this.launchpadHex) {
             const ev = decodeLog(launchpadIface, log);
             if (ev) {
@@ -349,7 +416,12 @@ export class Indexer extends EventEmitter {
       case 'Migrated': {
         const token = toBase58(a.token as string);
         const pool = toBase58(a.pool as string);
-        db.prepare('UPDATE tokens SET migrated = 1, pool = ?, migrated_at = COALESCE(migrated_at, ?) WHERE address = ?').run(pool, ctx.ts, token);
+        // V3 orders a pool's tokens by address: the token is token0 when its address is the smaller one.
+        const q = this.quoteOfToken.get(token);
+        const other = q ? toHex20(q) : this.opts.wtrxHex ?? '';
+        const tokenIs0 = other ? toHex20(token) < other : true;
+        db.prepare('UPDATE tokens SET migrated = 1, pool = ?, pool_token0 = ?, migrated_at = COALESCE(migrated_at, ?) WHERE address = ?').run(pool, tokenIs0 ? 1 : 0, ctx.ts, token);
+        this.pools.set(toHex20(pool), { token, tokenIs0 });
         return { type: 'migrated', token, pool, ts: ctx.ts };
       }
       default:

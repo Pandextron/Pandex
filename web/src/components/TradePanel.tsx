@@ -19,10 +19,11 @@ const nice = (v: number) => {
 };
 
 /**
- * Buy / sell box.
- *  - TRX tokens: pay with TRX, or USDT (swapped to TRX by the zap).
- *  - Paired tokens (SUN, JST…): pay with TRX (swapped to the pair token by the zap) or the pair token itself;
- *    sells pay out in the pair token.
+ * Buy / sell box. Pay with (or receive) TRX, USDT or the pair coin; the cheapest path is used:
+ *  - the curve's own coin (TRX for TRX curves, the pair coin for paired ones) goes straight to the launchpad;
+ *  - any other coin goes through the Pandex router, which swaps on SunSwap in the same transaction
+ *    (e.g. TRX -> USDT -> BTC -> curve);
+ *  - after graduation every trade goes through the router into the token's locked SunSwap pool.
  */
 export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => void }) {
   const { address, connected } = useWallet();
@@ -31,115 +32,116 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
   const [amount, setAmount] = useState('');
   const [slip, setSlip] = useState(0.02);
   const [quote, setQuote] = useState<string | null>(null);
+  const [route, setRoute] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [lastTx, setLastTx] = useState<string | null>(null);
-  const [payWith, setPayWith] = useState<string>('TRX'); // 'TRX' or a token address
-  const [bal, setBal] = useState<{ trx: bigint; tok: bigint; pay: bigint | null } | null>(null);
-  const [perTrx, setPerTrx] = useState<number | null>(null); // whole pay-tokens per 1 TRX, for presets
+  const [coin, setCoin] = useState<string>('TRX'); // pay-with (buy) or receive (sell): 'TRX' or a coin address
+  const [bal, setBal] = useState<{ coin: bigint; tok: bigint } | null>(null);
+  const [perTrx, setPerTrx] = useState<number | null>(null); // whole coins per 1 TRX, for presets
 
   const appCfg = useQuery((sig) => api.config(sig), [], 0);
-  const zap = appCfg.data?.zap ?? null;
+  const router = appCfg.data?.zap ?? null;
   const pairTok = token.quote ?? null; // paired curve asset
-  const usdt = appCfg.data?.rewardTokens.find((r) => r.symbol === 'USDT');
-  // the other currency offered next to TRX
-  const alt = pairTok ?? (usdt && zap ? usdt : null);
-  const payTok = side === 'buy' && payWith !== 'TRX' && alt && payWith === alt.address ? alt : null;
-  const unit = side === 'buy' ? (payTok ? payTok.symbol : 'TRX') : '$' + token.symbol;
-  const sellUnit = pairTok ? pairTok.symbol : 'TRX';
+  const graduated = !!token.migrated;
+  const known = [...(appCfg.data?.rewardTokens ?? []), ...(appCfg.data?.pairTokens ?? [])];
+  const usdt = known.find((r) => r.symbol === 'USDT' && r.address !== 'TRX');
+  // Coins offered: TRX, USDT and the pair coin (the router is needed for anything but the curve's own coin).
+  const coins: CoinInfo[] = [{ symbol: 'TRX', address: 'TRX', decimals: 6 }];
+  if (router && usdt && usdt.address !== pairTok?.address) coins.push(usdt);
+  if (pairTok) coins.push(pairTok);
+  const sel = coins.find((c) => c.address === coin) ?? coins[0];
+  const curveCoin = pairTok ? pairTok.address : 'TRX';
+  const direct = !graduated && sel.address === curveCoin; // straight to the launchpad, cheapest
+  const symOf = (a: string) => (a === 'TRX' ? 'TRX' : known.find((k) => k.address === a)?.symbol ?? (a === token.address ? '$' + token.symbol : a.slice(0, 4) + '…'));
 
   const refreshBal = async () => {
     if (!address) return setBal(null);
     try {
-      const [tb, k, pb] = await Promise.all([
-        lp.trxBalance(address),
+      const [c, k] = await Promise.all([
+        sel.address === 'TRX' ? lp.trxBalance(address) : lp.tokenBalance(sel.address, address).catch(() => 0n),
         lp.tokenBalance(token.address, address),
-        alt ? lp.tokenBalance(alt.address, address).catch(() => null) : Promise.resolve(null),
       ]);
-      setBal({ trx: tb, tok: k, pay: pb });
+      setBal({ coin: c, tok: k });
     } catch { /* node unreachable */ }
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { refreshBal(); }, [address, token.address, alt?.address]);
+  useEffect(() => { refreshBal(); }, [address, token.address, sel.address]);
 
-  // Rate for sensible presets in the alternative currency (e.g. ≈100 TRX worth of SUN).
+  // Rate for sensible presets in the chosen coin (e.g. about 100 TRX worth of USDT).
   useEffect(() => {
-    if (!alt || !zap) return;
-    lp.zapQuote(zap, alt.address, 100_000_000n, true).then((raw) => setPerTrx(Number(raw) / 10 ** alt.decimals / 100)).catch(() => setPerTrx(null));
+    setPerTrx(null);
+    if (sel.address === 'TRX' || !router) return;
+    lp.routerQuote(router, 'TRX', sel.address, 100_000_000n).then((raw) => setPerTrx(Number(raw) / 10 ** sel.decimals / 100)).catch(() => setPerTrx(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [alt?.address, zap]);
+  }, [sel.address, router]);
 
-  const parsedTokens = (): bigint => toRaw(amount, 18);
+  /** Route shown under the quote, e.g. "TRX → USDT → BTC → curve". */
+  useEffect(() => {
+    setRoute(null);
+    if (direct || !router) return;
+    const [from, to] = side === 'buy' ? [sel.address, graduated ? token.address : curveCoin] : [graduated ? token.address : curveCoin, sel.address];
+    lp.routerPath(router, from, to).then((p) => {
+      if (p.length < 2) return;
+      const names = p.map((a) => (a === token.address ? '$' + token.symbol : known.find((k) => k.address === a)?.symbol ?? 'TRX'));
+      const hops = side === 'buy' ? [...names, ...(graduated ? [] : [t('curve')])] : [...(graduated ? [] : [t('curve')]), ...names];
+      setRoute(hops.join(' → '));
+    }).catch(() => setRoute(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [side, sel.address, direct, router, graduated]);
 
-  /** Raw curve-asset input for a buy and the min-out of any swap in front of it. */
-  const buyInput = async (): Promise<{ curveIn: bigint | number; swapOut?: bigint }> => {
-    if (pairTok) {
-      if (payTok) return { curveIn: toRaw(amount, pairTok.decimals) };
-      const out = await lp.zapQuote(zap!, pairTok.address, toRaw(amount, 6), true); // TRX -> pair token
-      return { curveIn: out, swapOut: out };
+  /** Estimate: tokens out (buy) or coins out (sell), raw. */
+  const estimate = async (): Promise<{ out: bigint; refund?: bigint }> => {
+    if (side === 'buy') {
+      const raw = toRaw(amount, sel.decimals);
+      if (graduated) return { out: await lp.routerQuote(router!, sel.address, token.address, raw) };
+      const curveIn = direct ? raw : await lp.routerQuote(router!, sel.address, curveCoin, raw);
+      const q = await lp.quoteBuy(token.address, curveIn);
+      return { out: q.tokensOut, refund: q.refund };
     }
-    if (payTok) {
-      const trxSun = await lp.zapSpotTrx(zap!, payTok.address, toRaw(amount, payTok.decimals)); // USDT -> TRX
-      return { curveIn: trxSun, swapOut: trxSun };
-    }
-    return { curveIn: Number(amount) };
+    const amt = toRaw(amount, 18);
+    if (graduated) return { out: await lp.routerQuote(router!, token.address, sel.address, amt) };
+    const q = await lp.quoteSell(token.address, amt);
+    return { out: direct ? q.trxOut : await lp.routerQuote(router!, curveCoin, sel.address, q.trxOut) };
   };
 
   // live quote
   useEffect(() => {
     setQuote(null);
     const n = Number(amount);
-    if (!amount || !(n > 0) || token.complete) return;
+    if (!amount || !(n > 0) || (token.complete && !graduated)) return;
     const id = setTimeout(async () => {
       try {
-        if (side === 'buy') {
-          const { curveIn, swapOut } = await buyInput();
-          const q = await lp.quoteBuy(token.address, curveIn);
-          const via = swapOut !== undefined
-            ? ` · ≈ ${pairTok ? `${assetAmount(swapOut, pairTok.decimals)} ${pairTok.symbol}` : `${fmtTrx(swapOut)} TRX`}`
-            : '';
-          const refund = q.refund > 0n ? ' · ' + t('{n} TRX refunded (curve fills)', { n: pairTok ? assetAmount(q.refund, pairTok.decimals) : fmtTrx(q.refund) }).replace('TRX', pairTok ? pairTok.symbol : 'TRX') : '';
-          setQuote(`≈ ${fmtTokens(q.tokensOut)} $${token.symbol}${via}${refund}`);
-        } else {
-          const q = await lp.quoteSell(token.address, parsedTokens());
-          setQuote(`≈ ${pairTok ? assetAmount(q.trxOut, pairTok.decimals, 4) : fmtTrx(q.trxOut, 4)} ${sellUnit}`);
-        }
+        const e = await estimate();
+        const refund = e.refund && e.refund > 0n ? ' · ' + t('part refunded (curve fills)') : '';
+        setQuote(side === 'buy'
+          ? `≈ ${fmtTokens(e.out)} $${token.symbol}${refund}`
+          : `≈ ${assetAmount(e.out, sel.decimals, 4)} ${sel.symbol}`);
       } catch {
         setQuote(null);
       }
     }, 250);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [amount, side, token.address, payWith]);
+  }, [amount, side, token.address, sel.address, graduated]);
 
   const submit = async () => {
     setBusy(true);
     setMsg(null);
     const step = (s: string) => setMsg({ ok: true, text: s });
     try {
+      const e = await estimate();
+      const minOut = withSlippage(e.out, slip);
       let txid: string;
       if (side === 'sell') {
-        const amt = parsedTokens();
-        const q = await lp.quoteSell(token.address, amt);
-        txid = await lp.sell(token.address, amt, withSlippage(q.trxOut, slip));
-      } else if (pairTok && payTok) {
-        const raw = toRaw(amount, pairTok.decimals);
-        const q = await lp.quoteBuy(token.address, raw);
-        txid = await lp.buyWithQuote(token.address, pairTok.address, raw, withSlippage(q.tokensOut, slip), step);
-      } else if (pairTok) {
-        const out = await lp.zapQuote(zap!, pairTok.address, toRaw(amount, 6), true);
-        const minQuote = withSlippage(out, slip);
-        const q = await lp.quoteBuy(token.address, minQuote);
-        txid = await lp.buyPairedWithTrx(zap!, token.address, Number(amount), minQuote, withSlippage(q.tokensOut, slip));
-      } else if (payTok) {
-        const raw = toRaw(amount, payTok.decimals);
-        const trxSun = await lp.zapSpotTrx(zap!, payTok.address, raw);
-        const minTrx = withSlippage(trxSun, slip);
-        const q = await lp.quoteBuy(token.address, Number(minTrx) / 1e6);
-        txid = await lp.buyWithToken(zap!, payTok.address, raw, token.address, minTrx, withSlippage(q.tokensOut, slip), step);
+        const amt = toRaw(amount, 18);
+        txid = direct ? await lp.sell(token.address, amt, minOut) : await lp.routerSell(router!, token.address, amt, sel.address, minOut, graduated, step);
+      } else if (direct && pairTok) {
+        txid = await lp.buyWithQuote(token.address, pairTok.address, toRaw(amount, pairTok.decimals), minOut, step);
+      } else if (direct) {
+        txid = await lp.buy(token.address, Number(amount), minOut);
       } else {
-        const q = await lp.quoteBuy(token.address, Number(amount));
-        txid = await lp.buy(token.address, Number(amount), withSlippage(q.tokensOut, slip));
+        txid = await lp.routerBuy(router!, token.address, sel.address, toRaw(amount, sel.decimals), minOut, step);
       }
       setMsg({ ok: true, text: t('Sent — confirming on TRON (~3–10 s)…') });
       setLastTx(txid);
@@ -155,7 +157,8 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
     }
   };
 
-  if (token.migrated) {
+  if (token.complete && !graduated) return <Graduating token={token} onDone={onTraded} />;
+  if (graduated && !router) {
     return (
       <Panel title={t('Trade')}>
         <p className="muted" style={{ marginTop: 0 }}>{t('This token graduated. Its liquidity is locked forever in a SunSwap V3 pool.')}</p>
@@ -163,29 +166,33 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
       </Panel>
     );
   }
-  if (token.complete) return <Graduating token={token} onDone={onTraded} />;
 
-  const presets = !payTok
+  const presets = sel.address === 'TRX'
     ? TRX_PRESETS.map((v) => String(v))
     : perTrx ? TRX_PRESETS.map((v) => String(nice(v * perTrx))) : ['10', '50', '100', '500'];
   const balText = !bal ? '—'
     : side === 'sell' ? `${fmtTokens(bal.tok)} $${token.symbol}`
-    : payTok ? `${assetAmount(bal.pay ?? 0n, payTok.decimals)} ${payTok.symbol}`
-    : `${fmtTrx(bal.trx)} TRX`;
+    : sel.address === 'TRX' ? `${fmtTrx(bal.coin)} TRX` : `${assetAmount(bal.coin, sel.decimals)} ${sel.symbol}`;
+  const unit = side === 'buy' ? sel.symbol : '$' + token.symbol;
 
   return (
-    <Panel title={t('Trade')} right={pairTok ? <span className="chip pair-chip"><TokenLogo tok={pairTok} size={14} /> {t('Paired with {s}', { s: pairTok.symbol })}</span> : undefined}>
+    <Panel title={t('Trade')} right={graduated
+      ? <span className="chip chip-red">{t('SunSwap pool')}</span>
+      : pairTok ? <span className="chip pair-chip"><TokenLogo tok={pairTok} size={14} /> {t('Paired with {s}', { s: pairTok.symbol })}</span> : undefined}>
       <div className="tabs" style={{ width: '100%', marginBottom: 14 }}>
         <button className={'tab' + (side === 'buy' ? ' on' : '')} style={{ flex: 1 }} onClick={() => { setSide('buy'); setAmount(''); }}>{t('Buy')}</button>
         <button className={'tab' + (side === 'sell' ? ' on' : '')} style={{ flex: 1 }} onClick={() => { setSide('sell'); setAmount(''); }}>{t('Sell')}</button>
       </div>
 
-      {side === 'buy' && alt && zap && (
+      {coins.length > 1 && (
         <div className="row" style={{ justifyContent: 'space-between', fontSize: 12, marginBottom: 8 }}>
-          <span className="muted">{t('Pay with')}</span>
-          <div className="row" style={{ gap: 4 }}>
-            {[{ k: 'TRX', label: 'TRX' }, { k: alt.address, label: alt.symbol }].map((p) => (
-              <button key={p.k} className={'btn btn-sm' + (payWith === p.k ? ' btn-red' : '')} onClick={() => { setPayWith(p.k); setAmount(''); }}>{p.label}</button>
+          <span className="muted">{side === 'buy' ? t('Pay with') : t('Receive')}</span>
+          <div className="coin-pick" role="radiogroup" aria-label={side === 'buy' ? t('Pay with') : t('Receive')}>
+            {coins.map((c) => (
+              <button key={c.address} type="button" role="radio" aria-checked={sel.address === c.address} aria-label={c.symbol}
+                className={'coin-opt' + (sel.address === c.address ? ' on' : '')} onClick={() => { setCoin(c.address); if (side === 'buy') setAmount(''); }}>
+                <TokenLogo tok={c} size={16} /> {c.symbol}
+              </button>
             ))}
           </div>
         </div>
@@ -196,7 +203,7 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
       </div>
       <div className="quick">
         {side === 'buy'
-          ? presets.map((v) => <button key={v} className="btn btn-sm" onClick={() => setAmount(v)}>{Number(v).toLocaleString('en-US')} {payTok ? payTok.symbol : 'TRX'}</button>)
+          ? presets.map((v) => <button key={v} className="btn btn-sm" onClick={() => setAmount(v)}>{Number(v).toLocaleString('en-US')} {sel.symbol}</button>)
           : [25, 50, 100].map((p) => (
               <button key={p} className="btn btn-sm" disabled={!bal?.tok} onClick={() => {
                 const raw = ((bal?.tok ?? 0n) * BigInt(p)) / 100n;
@@ -216,25 +223,29 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
           ))}
         </div>
       </div>
-      <div className="mono" style={{ minHeight: 20, fontSize: 13, marginBottom: 10 }}>{quote}</div>
+      <div className="mono" style={{ minHeight: 20, fontSize: 13, marginBottom: 4 }}>{quote}</div>
+      {route && <div className="dim mono" style={{ fontSize: 11, marginBottom: 8 }}>{t('Route')}: {route}</div>}
       <button className="btn btn-red btn-block" disabled={!connected || busy || !(Number(amount) > 0)} onClick={submit}>
         {!connected ? t('Connect wallet') : busy ? t('Confirm in wallet…') : side === 'buy' ? t('Buy {s}', { s: '$' + token.symbol }) : t('Sell {s}', { s: '$' + token.symbol })}
       </button>
       {msg && <p className={msg.ok ? 'ok' : 'err'} style={{ marginBottom: 0 }}>{msg.text}</p>}
       {lastTx && <p style={{ fontSize: 11, margin: '4px 0 0' }}><a className="dim" href={tronscan(`transaction/${lastTx}`)} target="_blank" rel="noreferrer noopener">{t('Last transaction on Tronscan ↗')}</a></p>}
       <p className="dim" style={{ fontSize: 11, marginBottom: 0 }}>
-        {t('1% fee per trade.')}{' '}
-        {pairTok
-          ? (side === 'sell'
-            ? t('Sells pay out in {s}.', { s: pairTok.symbol })
-            : payTok
-              ? t('The first time, your wallet asks you to approve {s}.', { s: pairTok.symbol })
-              : t('Your TRX is swapped to {s} on SunSwap in the same transaction.', { s: pairTok.symbol }))
-          : payTok ? t('USDT is swapped to TRX on SunSwap in the same transaction; the first time, your wallet also asks you to approve USDT.') : ''}
+        {graduated
+          ? t('Graduated: trades go through the locked SunSwap pool (1% pool fee).')
+          : t('1% fee per trade.')}{' '}
+        {direct
+          ? (side === 'buy' && pairTok ? t('The first time, your wallet asks you to approve {s}.', { s: pairTok.symbol }) : '')
+          : t('Swapped on SunSwap in the same transaction: a little more in pool fees and network fee than paying with {s}.', { s: symOf(graduated ? curveCoin : curveCoin) })}
+        {!direct && sel.address !== 'TRX' && side === 'buy' ? ' ' + t('The first time, your wallet asks you to approve {s}.', { s: sel.symbol }) : ''}
+        {graduated && side === 'sell' ? ' ' + t('The first time, your wallet asks you to approve ${s}.', { s: token.symbol }) : ''}
       </p>
+      {graduated && <p style={{ fontSize: 11, margin: '6px 0 0' }}><a className="dim" href={`https://sun.io/#/v3/swap?inputCurrency=${pairTok ? pairTok.address : 'TRX'}&outputCurrency=${token.address}`} target="_blank" rel="noreferrer">{t('Also on SunSwap ↗')}</a></p>}
     </Panel>
   );
 }
+
+interface CoinInfo { symbol: string; address: string; decimals: number; logo?: string }
 
 /** Curve is full, waiting for the move to SunSwap. The bot graduates it; anyone can press the button if it is slow. */
 function Graduating({ token, onDone }: { token: Token; onDone: () => void }) {

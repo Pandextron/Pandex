@@ -1,4 +1,4 @@
-// Deploy Pandex (launchpad + SunSwap V3 migrator) to a public network.
+// Deploy Pandex (launchpad, SunSwap V3 migrator, rewards vault, trading router) to a public network.
 //
 //   NETWORK=nile DEPLOYER_KEY=<hex> TREASURY=<T...> node scripts/deploy-network.mjs
 //
@@ -22,10 +22,11 @@ const NETWORKS = {
     virtualTrx: 500n, // TRX; curve fills with ~1.5k TRX on testnet
     createFee: 20n,
     migrationFee: 10n,
-    // Nile tokens with SunSwap V3 WTRX pools (tier with the most liquidity, checked 2026-11-29)
-    rewardTokens: [['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 500], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 3000]], // USDT, SUN
-    zapRoutes: [['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 500], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 3000]], // pay with USDT; SUN route for paired buys
-    pairTokens: ['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 'TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt'], // USDT, SUN on Nile (routes above)
+    usdt: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', // second routing hub (Nile test USDT)
+    // Router routes [coin, kind (1 = V3, 2 = V2), V3 fee, hub ('WTRX' | 'USDT')], checked 2026-11-29
+    routes: [['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 1, 500, 'WTRX'], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 1, 3000, 'WTRX']], // USDT, SUN
+    rewardTokens: ['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 'TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt'], // USDT, SUN
+    pairTokens: ['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 'TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt'], // USDT, SUN
     // Automatic payout terms [reward token ('' = TRX), min payout, fee per payout] in raw units (fee <= 10% of min)
     payoutTerms: [['', 20_000_000n, 1_500_000n], ['TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 30_000_000n, 3_000_000n], ['TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt', 1000n * E18, 60n * E18]],
   },
@@ -35,21 +36,28 @@ const NETWORKS = {
     v2Factory: 'TKWJdrQkqHisa1X8HUdHEfREvTzw4pMAaY', // SunSwap V2 factory (mainnet): most memecoin liquidity
     wtrx: 'TNUC9Qb1rRpS5CbWLmNMxXBjyFoydXjWFR', // WTRX (mainnet)
     virtualTrx: null, createFee: null, migrationFee: null, // must be given explicitly
-    // Reward tokens checked 2026-12-02 (TRX side of the main pool): USDT V3 0.05% ~$45M; via SunSwap V2: HTX ~$31M,
-    // SUN ~$7.2M, JST ~$3.9M, BTT ~$300k, SUNDOG ~$125k. Too thin then: NFT, WIN, USDD (re-check before deploy).
-    rewardTokens: [['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 500]],
-    rewardTokensV2: [
-      'TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6', // HTX
-      'TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', // SUN
-      'TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', // JST
-      'TAFjULxiVgT4qWk6UZwjqwZXTSaGaqnVp4', // BTT
-      'TXL6rJbvmjD46zeN1JssfgxvSo99qC8MRT', // SUNDOG
+    usdt: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', // second routing hub: much TRON liquidity is against USDT
+    // Router routes, each coin through its deepest market (checked 2026-12-02, USD on the TRX/USDT side):
+    // USDT V3 0.05% vs TRX ~$45M; V2 vs TRX: HTX ~$31M, SUN ~$7.2M, JST ~$3.9M, SUNDOG ~$125k;
+    // V2 vs USDT: BTC ~$1.04M, BTT ~$1.8M, NFT ~$1.9M, WIN ~$1.1M. Re-check before deploy.
+    routes: [
+      ['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 1, 500, 'WTRX'], // USDT
+      ['TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6', 2, 0, 'WTRX'],   // HTX
+      ['TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', 2, 0, 'WTRX'],   // SUN
+      ['TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', 2, 0, 'WTRX'],   // JST
+      ['TXL6rJbvmjD46zeN1JssfgxvSo99qC8MRT', 2, 0, 'WTRX'],   // SUNDOG
+      ['TN3W4H6rK2ce4vX9YnFQHwKENnHjoxb3m9', 2, 0, 'USDT'],   // BTC (wrapped, custodial)
+      ['TAFjULxiVgT4qWk6UZwjqwZXTSaGaqnVp4', 2, 0, 'USDT'],   // BTT
+      ['TFczxzPhnThNSqr5by8tvxsdCFRRz6cPNq', 2, 0, 'USDT'],   // NFT (APENFT)
+      ['TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7', 2, 0, 'USDT'],   // WIN
     ],
-    zapRoutes: [['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 500]],
-    zapRoutesV2: ['TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', 'TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', 'TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6'], // SUN, JST, HTX (pair buys with TRX)
-    // USDT (V3 0.05% ~$45M) is the only stablecoin with real depth; checked 2026-12-02: USD1 ~$41k, USDC/USDD/TUSD < $10k,
-    // bridged BTC/WBTC/ETH/DOGE < $2k each, no XAUT pool. Pair tokens need depth for TRX buys and graduation.
-    pairTokens: ['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 'TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', 'TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', 'TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6'], // USDT, SUN, JST, HTX
+    rewardTokens: [
+      'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 'TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', 'TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', 'TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6',
+      'TN3W4H6rK2ce4vX9YnFQHwKENnHjoxb3m9', 'TAFjULxiVgT4qWk6UZwjqwZXTSaGaqnVp4', 'TFczxzPhnThNSqr5by8tvxsdCFRRz6cPNq', 'TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7',
+      'TXL6rJbvmjD46zeN1JssfgxvSo99qC8MRT',
+    ], // USDT, SUN, JST, HTX, BTC, BTT, NFT, WIN, SUNDOG
+    // Pair coins (a pair coin needs depth for TRX buys and graduation; see docs/research/pairs-liquidity.md)
+    pairTokens: ['TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 'TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S', 'TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9', 'TUPM7K8REVzD2UdV4R5fe5M8XbnR2DdoJ6', 'TN3W4H6rK2ce4vX9YnFQHwKENnHjoxb3m9'], // USDT, SUN, JST, HTX, BTC
     payoutTerms: [], // set explicitly before mainnet
   },
 };
@@ -84,7 +92,7 @@ if (resumed) {
   if (!pad.receipt.blockNumber) throw new Error('RESUME_START_BLOCK (the launchpad deploy block) is required when resuming');
   console.log('resuming with', { vault: vault.address, rfac: rfac.address, pad: pad.address, mig: mig.address });
 } else {
-  vault = await deploy(tw, A.PandexRewards, [net.v3Factory, net.v2Factory || 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', net.wtrx, keeper], { userFeePercentage: 100 });
+  vault = await deploy(tw, A.PandexRewards, [keeper], { userFeePercentage: 100 });
   console.log('rewards vault', vault.address);
   // The reward-token factory has no owner or launchpad binding (the caller becomes each token's launchpad),
   // so a previous deployment can be reused: REUSE_RFAC=T...
@@ -92,14 +100,6 @@ if (resumed) {
   console.log('reward token factory', rfac.address);
   pad = await deploy(tw, A.PandexLaunchpad, [treasury, virtualTrx.toString(), virtualToken.toString(), 100, 50, createFee.toString(), migrationFee.toString(), rfac.address, vault.address], { userFeePercentage: 100 });
   await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'setLaunchpad', [pad.address]);
-  for (const rt of net.rewardTokensV2 ?? []) {
-    try { await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'allowRewardTokenV2', [rt]); console.log('allowed V2 reward token', rt); }
-    catch (e) { console.log('skip V2 reward token', rt, e.message); }
-  }
-  for (const [rt, fee] of net.rewardTokens ?? []) {
-    try { await send(tw, await tw.contract(A.PandexRewards.abi, vault.address), 'allowRewardToken', [rt, fee]); console.log('allowed reward token', rt, fee); }
-    catch (e) { console.log('skip reward token', rt, e.message); }
-  }
   console.log('launchpad', pad.address);
   mig = await deploy(tw, A.PandexV3Migrator, [pad.address, net.v3Factory, net.wtrx, treasury], { userFeePercentage: 100 });
   console.log('migrator', mig.address);
@@ -111,32 +111,41 @@ if (resumed) {
     console.log('payout terms', rt || 'TRX', String(min), String(fee));
   }
 }
-const zap = await deploy(tw, A.PandexZap, [net.v3Factory, net.v2Factory || 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', net.wtrx, pad.address], { userFeePercentage: 100 });
-console.log('zap', zap.address);
-for (const [t, fee] of net.zapRoutes ?? []) {
-  try { await send(tw, await tw.contract(A.PandexZap.abi, zap.address), 'setRoute', [t, fee]); console.log('zap route', t, fee); }
-  catch (e) { console.log('skip zap route', t, e.message); }
+const Z = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb';
+const router = process.env.RESUME_ROUTER ? { address: process.env.RESUME_ROUTER }
+  : await deploy(tw, A.PandexRouter, [net.v3Factory, net.v2Factory || Z, net.wtrx, net.usdt || Z, pad.address, 10000], { userFeePercentage: 100 });
+console.log('router', router.address);
+const rc = await tw.contract(A.PandexRouter.abi, router.address);
+const pc = await tw.contract(A.PandexLaunchpad.abi, pad.address);
+const vc2 = await tw.contract(A.PandexRewards.abi, vault.address);
+const hubOf = (h) => (h === 'USDT' ? net.usdt : net.wtrx);
+const sameAddr = (a, b) => tw.address.fromHex(a) === b;
+if (!sameAddr(await pc.router().call(), router.address)) await send(tw, pc, 'setRouter', [router.address]);
+if (!sameAddr(await vc2.router().call(), router.address)) await send(tw, vc2, 'setRouter', [router.address]);
+for (const [t, kind, fee, hub] of net.routes ?? []) {
+  try { await send(tw, rc, 'setRoute', [t, kind, fee, hubOf(hub)]); console.log('route', t, kind === 1 ? `V3 ${fee}` : 'V2', 'via', hub); }
+  catch (e) { console.log('skip route', t, e.message); }
 }
-for (const t of net.zapRoutesV2 ?? []) {
-  try { await send(tw, await tw.contract(A.PandexZap.abi, zap.address), 'setRouteV2', [t]); console.log('zap V2 route', t); }
-  catch (e) { console.log('skip zap V2 route', t, e.message); }
+for (const rt of net.rewardTokens ?? []) {
+  try { await send(tw, vc2, 'allowRewardToken', [rt, true]); console.log('allowed reward coin', rt); }
+  catch (e) { console.log('skip reward coin', rt, e.message); }
 }
-// Pairing: each quote's virtual reserve = virtualTrx valued in that token at today's price, so paired curves
-// graduate at the same market cap as TRX curves.
-const zc = await tw.contract(A.PandexZap.abi, zap.address);
+// Pairing: each pair coin's virtual reserve = virtualTrx valued in that coin at today's price (router quote, fees
+// added back approximately), so paired curves graduate at about the same market cap as TRX curves.
 for (const q of net.pairTokens ?? []) {
   try {
-    const out = BigInt((await zc.quoteTrxToToken(q, virtualTrx.toString()).call()).toString());
-    if (out === 0n) throw new Error('no route/price');
-    const virtualQuote = (out * 1000n) / 997n; // undo the pool fee in the quote
-    await send(tw, await tw.contract(A.PandexLaunchpad.abi, pad.address), 'setQuote', [q, virtualQuote.toString()]);
-    console.log('pair token', q, 'virtual', virtualQuote.toString());
-  } catch (e) { console.log('skip pair token', q, e.message); }
+    const p = await rc.path(Z, q).call();
+    const outQ = BigInt((await rc.quote(Z, q, virtualTrx.toString()).call()).toString());
+    if (outQ === 0n) throw new Error('no route/price');
+    const virtualQuote = (outQ * 1000n ** BigInt(p.length - 1)) / 997n ** BigInt(p.length - 1);
+    await send(tw, pc, 'setQuote', [q, virtualQuote.toString()]);
+    console.log('pair coin', q, 'virtual', virtualQuote.toString());
+  } catch (e) { console.log('skip pair coin', q, e.message); }
 }
 
 const out = {
   network: name, node: net.node, launchpad: pad.address, migrator: mig.address, startBlock: pad.receipt.blockNumber,
-  rewardsVault: vault.address, rewardTokenFactory: rfac.address, keeper, zap: zap.address,
+  rewardsVault: vault.address, rewardTokenFactory: rfac.address, keeper, router: router.address, zap: router.address,
   v3Factory: net.v3Factory, wtrx: net.wtrx, treasury, deployer: tw.defaultAddress.base58,
   params: { virtualTrx: String(virtualTrx), virtualToken: String(virtualToken), feeBps: 100, creatorBps: 50, createFee: String(createFee), migrationFee: String(migrationFee) },
   deployedAt: new Date().toISOString(),

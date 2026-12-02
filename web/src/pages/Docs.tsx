@@ -18,8 +18,8 @@ const SECTIONS: { id: string; title: string; steps?: string[]; body?: string[] }
     id: 'trade', title: 'Buy and sell',
     body: [
       'Before graduation every token trades against TRX on its bonding curve: each buy raises the price, each sell lowers it. You can always sell back to the curve.',
-      'Some tokens are paired with another TRON coin (for example SUN, JST or HTX) instead of TRX. Their curve, sells and holder rewards are in that coin, and at graduation the pool is TOKEN/coin. You can still pay with TRX: it is swapped to the pair coin in the same transaction.',
-      'You can also pay with USDT: it is swapped to TRX on SunSwap in the same transaction. The first time, your wallet asks you to approve USDT.',
+      'Some tokens are paired with another TRON coin (for example USDT, SUN, JST, HTX or BTC) instead of TRX. Their curve and price are in that coin, and at graduation the pool is TOKEN/coin. You never need to hold the pair coin: pay with TRX or USDT and it is swapped for you.',
+      'You can pay with TRX, USDT or the token\'s pair coin, and choose which of them a sale pays you in. Anything other than the curve\'s own coin is swapped on SunSwap in the same transaction (a little more in pool and network fees). The first time you pay with a token, your wallet asks you to approve it.',
       'Set a maximum slippage to protect your trade if the price moves before it confirms. Every trade costs a 1% fee plus the TRON network fee (energy and bandwidth).',
     ],
   },
@@ -27,7 +27,7 @@ const SECTIONS: { id: string; title: string; steps?: string[]; body?: string[] }
     id: 'graduation', title: 'Graduation to SunSwap',
     body: [
       'When all 800,000,000 curve tokens are sold, the curve closes. Anyone can then trigger graduation: the TRX raised and 200,000,000 tokens are added to a SunSwap V3 pool.',
-      'That liquidity is locked forever: no one, including Pandex and the creator, can remove it. After graduation you trade the token on SunSwap.',
+      'That liquidity is locked forever: no one, including Pandex and the creator, can remove it. After graduation you keep trading on the token\'s Pandex page (through the locked pool) or on SunSwap, and the chart continues.',
     ],
   },
   {
@@ -43,7 +43,7 @@ const SECTIONS: { id: string; title: string; steps?: string[]; body?: string[] }
     body: [
       'Creator fees build up on the token and are paid out by anyone pressing "Pay out fees now", or automatically by Pandex once enough has built up.',
       'Buyback & burn buys the token and sends it to a burn address. The fee manager can choose automatic burns or save them up and burn at the right moment; saved burns fire on their own after 7 days. After graduation, burns buy on SunSwap.',
-      'Holder rewards are shared between wallets holding at least the minimum amount, in TRX, USDT or SUN. Holders can claim at any time; larger amounts are also sent automatically, minus a small network fee. Rewards depend on trading and can be zero; they are not income and not guaranteed.',
+      'Holder rewards are shared between wallets holding at least the minimum amount, in the coin the creator chose (TRX, USDT, SUN, BTC and others, for any pair). Holders can claim at any time; larger amounts are also sent automatically, minus a small network fee. Rewards depend on trading and can be zero; they are not income and not guaranteed.',
     ],
   },
   {

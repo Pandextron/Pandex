@@ -66,15 +66,17 @@ before(async () => {
   await send(owner, w, 'approve', [helper, (2n ** 255n).toString()]);
   await send(owner, await owner.contract(A.V3LiquidityHelper.abi, helper), 'addFullRange', [poolAddr, (50_000_000_000n).toString()]);
 
-  vaultAddr = (await deploy(owner, A.PandexRewards, [factoryAddr, ZERO, wtrxAddr, addr(owner)])).address;
+  vaultAddr = (await deploy(owner, A.PandexRewards, [addr(owner)])).address;
   const rfac = (await deploy(owner, A.PandexRewardTokenFactory, [])).address;
   // Small curve (1,000 TRX virtual) so a test can fill it.
   padAddr = (await deploy(owner, A.TestLaunchpad, [treasury, (1_000n * SUN).toString(), (1_073_000_000n * E18).toString(), 100, 50, (20n * SUN).toString(), (10n * SUN).toString(), rfac, vaultAddr], { userFeePercentage: 1 })).address;
   migAddr = (await deploy(owner, A.PandexV3Migrator, [padAddr, factoryAddr, wtrxAddr, treasury])).address;
-  zapAddr = (await deploy(owner, A.PandexZap, [factoryAddr, ZERO, wtrxAddr, padAddr])).address;
+  zapAddr = (await deploy(owner, A.PandexRouter, [factoryAddr, ZERO, wtrxAddr, ZERO, padAddr, 10000])).address;
   const v = await owner.contract(A.PandexRewards.abi, vaultAddr);
   await send(owner, v, 'setLaunchpad', [padAddr]);
+  await send(owner, v, 'setRouter', [zapAddr]);
   await send(owner, await pad(owner), 'setMigrator', [migAddr]);
+  await send(owner, await pad(owner), 'setRouter', [zapAddr]);
 });
 
 test('fee admin: routing changes wait for the delay, then anyone applies them', async () => {
@@ -247,20 +249,20 @@ test('automatic payouts: holders above the minimum are paid minus a capped fee; 
   assert.equal(big(await t.claimable(addr(carol)).call()), carolC, 'carol below the payout minimum keeps it claimable');
 });
 
-test('buyFor and pay-with-token zap: TUSD in, Pandex token out, in one transaction', async () => {
+test('buyFor and pay-with-token router: TUSD in, Pandex token out, in one transaction', async () => {
   const token = await launch(alice, 'Zap Panda');
   const pa = await pad(alice);
   await send(alice, pa, 'buyFor', [token, addr(dave), 0, deadline()], { callValue: Number(10n * SUN) });
   assert.ok((await balanceOf(token, addr(dave))) > 0n, 'buyFor delivers to the recipient');
 
-  const zo = await owner.contract(A.PandexZap.abi, zapAddr);
-  await assert.rejects(send(bob, await bob.contract(A.PandexZap.abi, zapAddr), 'setRoute', [tusdAddr, 3000]), /owner|REVERT/);
-  await send(owner, zo, 'setRoute', [tusdAddr, 3000]);
+  const zo = await owner.contract(A.PandexRouter.abi, zapAddr);
+  await assert.rejects(send(bob, await bob.contract(A.PandexRouter.abi, zapAddr), 'setRoute', [tusdAddr, 1, 3000, wtrxAddr]), /owner|REVERT/);
+  await send(owner, zo, 'setRoute', [tusdAddr, 1, 3000, wtrxAddr]);
   const tusd = await owner.contract(A.TestToken.abi, tusdAddr);
   await send(owner, tusd, 'mint', [addr(bob), (100n * SUN).toString()]);
   await send(bob, await bob.contract(A.TestToken.abi, tusdAddr), 'approve', [zapAddr, (100n * SUN).toString()]);
-  const r = await send(bob, await bob.contract(A.PandexZap.abi, zapAddr), 'buyWithToken', [tusdAddr, (30n * SUN).toString(), token, (50n * SUN).toString(), 1, deadline()]);
-  energy.push(['zap: 30 TUSD -> TRX -> buy', r.receipt.energy_usage_total]);
+  const r = await send(bob, await bob.contract(A.PandexRouter.abi, zapAddr), 'buy', [token, tusdAddr, (30n * SUN).toString(), 1, deadline()]);
+  energy.push(['router: 30 TUSD -> TRX -> buy', r.receipt.energy_usage_total]);
   assert.ok((await balanceOf(token, addr(bob))) > 0n);
   assert.equal(big(await tusd.balanceOf(addr(bob)).call()), 70n * SUN);
   assert.equal(big(await tusd.balanceOf(zapAddr).call()), 0n, 'zap keeps nothing');

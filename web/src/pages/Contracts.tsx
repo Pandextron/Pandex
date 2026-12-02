@@ -33,8 +33,8 @@ export function Contracts() {
   const rows: { name: string; addr?: string | null; what: string }[] = [
     { name: 'Launchpad', addr: c?.launchpad, what: 'Creates every token and runs all bonding curves: buying, selling, creator fees, burns and graduation.' },
     { name: 'Liquidity locker (migrator)', addr: c?.migrator, what: 'Moves a full curve into a SunSwap V3 pool and owns that liquidity forever. It has no function to remove liquidity. Collects pool fees and runs post-graduation buybacks.' },
-    { name: 'Rewards vault', addr: c?.rewardsVault, what: 'Converts the holder-rewards share into the reward coin the creator chose (USDT, SUN, JST, HTX and others) on SunSwap, and sets the automatic payout terms (fee capped at 10%).' },
-    { name: 'Swap router (zap)', addr: c?.zap, what: 'Swaps USDT to TRX, or TRX to a pair coin, on SunSwap and buys a token for you in one transaction. Holds nothing between transactions.' },
+    { name: 'Rewards vault', addr: c?.rewardsVault, what: 'Converts the holder-rewards share into the reward coin the creator chose (TRX, USDT, SUN, JST, HTX, BTC and others) through the trading router, and sets the automatic payout terms (fee capped at 10%).' },
+    { name: 'Trading router', addr: c?.zap, what: 'Lets you pay with or receive TRX, USDT or a pair coin: it swaps on SunSwap (through TRX or USDT) and trades the token in one transaction. After graduation it trades through the locked pool. It can only sell for the wallet that calls it, and holds nothing between transactions.' },
   ];
 
   return (

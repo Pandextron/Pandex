@@ -51,6 +51,10 @@ export function Create() {
   const pairTokens = canPair ? appConfig.data?.pairTokens ?? [] : [];
   const pairInfo = pairTokens.find((p) => p.address === pair) ?? null; // null = TRX
   const unit = pairInfo?.symbol ?? 'TRX';
+  // Reward coins: for a paired token its pair coin comes first (paid directly, no swap), then every allowed coin.
+  const rewardChoices = pairInfo
+    ? [{ ...pairInfo, group: t('Pair coin · no swap') }, ...rewardTokens.filter((r) => r.address !== pairInfo.address)]
+    : rewardTokens;
   useEffect(() => {
     const L = config.launchpad;
     if (!L) return;
@@ -67,12 +71,12 @@ export function Create() {
       .then((r: { constant_result?: string[] }) => setCanLock(/^08c379a0/.test(r.constant_result?.[0] ?? '')))
       .catch(() => setCanLock(false));
     const pparam = lp.tw.utils.abi.encodeParams(
-      ['string', 'string', 'bytes32', 'address[]', 'uint16[]', 'uint16', 'uint16', 'uint256', 'address', 'uint256', 'uint256', 'uint256', 'bool'],
-      ['x', 'X', '0x' + '00'.repeat(32), [], [], 0, 0, 0, '0x0000000000000000000000000000000000000000', 0, 0, Math.floor(Date.now() / 1000) + 600, false],
+      ['string', 'string', 'bytes32', 'address[]', 'uint16[]', 'uint16', 'uint16', 'address', 'uint256', 'address', 'uint256', 'uint256', 'uint256', 'bool'],
+      ['x', 'X', '0x' + '00'.repeat(32), [], [], 0, 0, '0x0000000000000000000000000000000000000000', 0, '0x0000000000000000000000000000000000000000', 0, 0, Math.floor(Date.now() / 1000) + 600, false],
     ).slice(2);
     fetch(config.tronNode + '/wallet/triggerconstantcontract', {
       method: 'POST',
-      body: JSON.stringify({ owner_address: L, contract_address: L, function_selector: 'createTokenPaired(string,string,bytes32,address[],uint16[],uint16,uint16,uint256,address,uint256,uint256,uint256,bool)', parameter: pparam, visible: true }),
+      body: JSON.stringify({ owner_address: L, contract_address: L, function_selector: 'createTokenPaired(string,string,bytes32,address[],uint16[],uint16,uint16,address,uint256,address,uint256,uint256,uint256,bool)', parameter: pparam, visible: true }),
     })
       .then((r) => r.json())
       .then((r: { constant_result?: string[] }) => setCanPair(/^08c379a0/.test(r.constant_result?.[0] ?? '')))
@@ -108,7 +112,7 @@ export function Create() {
   const allocParts = splitParts(
     recipients.map((r, i) => ({ address: r.address, bps: Math.round((Number(r.pct) || 0) * 100), label: r.label?.trim() || (i === 0 ? t('Creator wallet') : undefined) })),
     holderPct * 100, burnPct * 100,
-    { me: address, rewardSymbol: pairInfo ? unit : rewardTokens.find((x) => x.address === rewardToken)?.symbol },
+    { me: address, rewardSymbol: rewardChoices.find((x) => x.address === rewardToken)?.symbol ?? 'TRX' },
   ).filter((p) => p.pct > 0);
   const resetAlloc = () => { setRecipients([{ address: address ?? '', pct: '100', label: '' }]); setBurnPct(0); setHolderPct(0); };
 
@@ -239,7 +243,7 @@ export function Create() {
       {(
         <>
           <Panel title={t('Trading pair')} right={<span className="chip">{t('What your token trades against')}</span>}>
-            <PairPicker pairs={pairTokens} value={pair} onChange={(a) => { setPair(a); setInitialBuy(''); }} />
+            <PairPicker pairs={pairTokens} value={pair} onChange={(a) => { setPair(a); setInitialBuy(''); setRewardToken(a); }} />
             <p className="dim" style={{ fontSize: 12, margin: '10px 0 0' }}>
               {pairInfo
                 ? t('Paired with {s}: price, trading fees, burns and holder rewards are all in {s}. Buyers can still pay with TRX: it is swapped to {s} automatically.', { s: unit })
@@ -301,9 +305,8 @@ export function Create() {
           <div className="row" style={{ marginTop: 14, gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <div className="field" style={{ marginBottom: 0, flexBasis: '100%' }}>
               <label>{t('Rewards paid in')}</label>
-              {pairInfo
-                ? <div className="row" style={{ gap: 8, fontSize: 14 }}><TokenLogo tok={pairInfo} /> <b>{unit}</b> <span className="dim" style={{ fontSize: 12 }}>{t('Paired tokens pay holders in their pair token.')}</span></div>
-                : <TokenPicker tokens={rewardTokens} value={rewardToken} onChange={setRewardToken} />}
+              <TokenPicker tokens={rewardChoices} value={rewardToken} onChange={setRewardToken} />
+              {pairInfo && rewardToken !== pairInfo.address && <p className="dim" style={{ fontSize: 11, margin: '6px 0 0' }}>{t('Fees arrive in {p}; Pandex swaps the holder share to {r} on SunSwap before paying holders (small pool fees).', { p: unit, r: rewardTokens.find((x) => x.address === rewardToken)?.symbol ?? 'TRX' })}</p>}
             </div>
             <div className="field" style={{ marginBottom: 0, flex: 1, minWidth: 200 }}>
               <label>{t('Minimum holding to earn (tokens)')}</label>

@@ -4,7 +4,8 @@ pragma solidity 0.8.20;
 /// @title PandexToken
 /// @notice Fixed-supply TRC-20 created by PandexLaunchpad. The whole supply is minted to the launchpad.
 /// @dev The launchpad may pull tokens without an allowance ONLY from the caller of `sell`
-///      (enforced in PandexLaunchpad), so users can sell without a separate approve transaction.
+///      or from the wallet that called the set-once PandexRouter (enforced in PandexLaunchpad), so users can
+///      sell without a separate approve transaction.
 ///      There is no owner, no mint after construction, no pause, no blacklist, no tax.
 contract PandexToken {
     string public name;

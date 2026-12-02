@@ -22,6 +22,13 @@ function loadAbi(name: string): unknown[] {
 export const launchpadAbi = loadAbi('PandexLaunchpad');
 export const tokenAbi = loadAbi('PandexToken');
 export const launchpadIface = new Interface(launchpadAbi);
+/** SunSwap V3 pool Swap (Uniswap V3 layout) and the Pandex router's trade event. */
+export const poolIface = new Interface([
+  'event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)',
+]);
+export const routerIface = new Interface([
+  'event RouterTrade(address indexed user, address indexed token, bool isBuy, address otherCoin, uint256 otherAmount, uint256 tokenAmount)',
+]);
 export const tokenIface = new Interface(tokenAbi);
 
 /** Raw log as returned by wallet/gettransactioninfobyblocknum (hex without 0x, address without 41 prefix). */
