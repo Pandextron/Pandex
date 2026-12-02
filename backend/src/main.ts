@@ -6,6 +6,7 @@ import { Indexer } from './indexer.js';
 import { TronClient, launchpadAbi } from './chain.js';
 import { buildApp } from './server.js';
 import { Keeper } from './keeper.js';
+import { Monitor } from './monitor.js';
 
 async function main() {
   const config = loadConfig();
@@ -25,6 +26,10 @@ async function main() {
   const pad = tw.contract(launchpadAbi as never, config.LAUNCHPAD_ADDRESS);
   const initialVTrx = BigInt((await pad.virtualTrx().call()).toString());
   const initialVToken = BigInt((await pad.virtualToken().call()).toString());
+  const params = {
+    createFeeSun: Number((await pad.createFee().call()).toString()),
+    migrationFeeSun: Number((await pad.migrationFee().call()).toString()),
+  };
 
   const sanctioned = new Set<string>();
   if (config.SANCTIONS_FILE) {
@@ -39,18 +44,23 @@ async function main() {
     initialVTrx,
     initialVToken,
   });
-  const app = await buildApp({ config, db, indexer, sanctioned });
+  const logRef: { log: (msg: string, extra?: object) => void } = { log: (m, e) => console.log(m, e ?? '') };
+  const monitor = config.MONITOR_ENABLED ? new Monitor(db, config, indexer, (m, e) => logRef.log(m, e)) : undefined;
+  const app = await buildApp({ config, db, indexer, sanctioned, params, monitor });
+  logRef.log = (msg, extra) => app.log.warn(extra ?? {}, msg);
   indexer.on('error', (e) => app.log.warn({ err: String(e) }, 'indexer error (will retry)'));
 
   await app.listen({ port: config.PORT, host: config.HOST });
   void indexer.start();
   const keeper = config.KEEPER_KEY ? new Keeper(db, config, (msg, extra) => app.log.info(extra ?? {}, msg)) : null;
   keeper?.start();
+  monitor?.start();
   if (!keeper) app.log.info('keeper disabled (no KEEPER_KEY)');
 
   const shutdown = async () => {
     indexer.stop();
     keeper?.stop();
+    monitor?.stop();
     await app.close();
     db.close();
     process.exit(0);

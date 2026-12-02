@@ -87,6 +87,15 @@ CREATE TABLE IF NOT EXISTS auth_nonces (
   expires_at  INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS fee_labels (
+  token      TEXT NOT NULL,
+  address    TEXT NOT NULL,
+  label      TEXT NOT NULL,
+  set_by     TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (token, address)
+);
+
 CREATE TABLE IF NOT EXISTS reports (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
   token     TEXT NOT NULL,
@@ -103,6 +112,12 @@ export function openDb(file: string): DB {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
+  // Additive migrations for databases created by earlier versions.
+  const cols = new Set((db.prepare('PRAGMA table_info(tokens)').all() as { name: string }[]).map((c) => c.name));
+  for (const [name, type] of [['completed_at', 'INTEGER'], ['migrated_at', 'INTEGER'], ['fee_admin', 'TEXT'], ['pending_fee_config', 'TEXT'], ['manual_burn', 'INTEGER NOT NULL DEFAULT 0']]) {
+    if (!cols.has(name)) db.exec(`ALTER TABLE tokens ADD COLUMN ${name} ${type}`);
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS trades_ts ON trades(ts)');
   return db;
 }
 

@@ -188,6 +188,24 @@ test('full flow: metadata -> createToken -> trades -> indexer -> API', async () 
   assert.ok(s.items.some((i: any) => i.address === tokenAddr));
   const s2 = await (await fetch(base + '/tokens?q=' + encodeURIComponent('%'))).json();
   assert.equal(s2.items.length, 0, 'LIKE wildcards are escaped');
+
+  // stats: buybacks are excluded from organic volume
+  const st = await (await fetch(base + '/stats')).json();
+  assert.ok(st.totals.tokens >= 1 && st.totals.trades >= 3);
+  assert.ok(st.totals.buybackTrx > 0 && st.totals.volumeTrx > 0);
+  assert.ok(st.totals.revenue.tradeFeesTrx > 0);
+  assert.ok(st.series.length >= 1);
+  const csv = await (await fetch(base + '/stats.csv')).text();
+  assert.ok(csv.startsWith('date,launches,trades,organic_volume_trx'));
+
+  // wallet labels: only the fee manager, only for fee wallets
+  const lab = (who: string, labels: unknown) => fetch(base + `/tokens/${tokenAddr}/labels`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + who }, body: JSON.stringify({ labels }) });
+  assert.equal((await lab(token, [{ address: bob.defaultAddress.base58, label: 'Marketing' }])).status, 200);
+  assert.equal((await lab(token, [{ address: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE', label: 'Nope' }])).status, 400, 'not a fee wallet');
+  assert.equal((await lab(token, [{ address: bob.defaultAddress.base58, label: 'Dividend wallet' }])).status, 400, 'promise words rejected');
+  assert.equal((await lab(await signIn(bob), [{ address: bob.defaultAddress.base58, label: 'Mine' }])).status, 403, 'not the manager');
+  const withLabels = await (await fetch(base + `/tokens/${tokenAddr}`)).json();
+  assert.equal(withLabels.labels[bob.defaultAddress.base58], 'Marketing');
 });
 
 test('metadata is ignored if someone reuses another creator\'s hash', async () => {

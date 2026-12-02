@@ -302,13 +302,13 @@ export class Indexer extends EventEmitter {
       }
       case 'CurveComplete': {
         const token = toBase58(a.token as string);
-        db.prepare('UPDATE tokens SET complete = 1, progress = 1 WHERE address = ?').run(token);
+        db.prepare('UPDATE tokens SET complete = 1, progress = 1, completed_at = COALESCE(completed_at, ?) WHERE address = ?').run(ctx.ts, token);
         return { type: 'curve_complete', token, ts: ctx.ts };
       }
       case 'Migrated': {
         const token = toBase58(a.token as string);
         const pool = toBase58(a.pool as string);
-        db.prepare('UPDATE tokens SET migrated = 1, pool = ? WHERE address = ?').run(pool, token);
+        db.prepare('UPDATE tokens SET migrated = 1, pool = ?, migrated_at = COALESCE(migrated_at, ?) WHERE address = ?').run(pool, ctx.ts, token);
         return { type: 'migrated', token, pool, ts: ctx.ts };
       }
       default:

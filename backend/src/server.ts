@@ -8,10 +8,11 @@ import multipart from '@fastify/multipart';
 import websocket from '@fastify/websocket';
 import { z } from 'zod';
 import type { Config } from './config.js';
-import type { DB } from './db.js';
+import { tx, type DB } from './db.js';
 import type { Indexer } from './indexer.js';
 import { issueNonce, readSession, signSession, verifySignIn } from './auth.js';
-import { HttpError, MAX_IMAGE_BYTES, metadataFields, metadataForToken, saveMetadata } from './metadata.js';
+import { HttpError, MAX_IMAGE_BYTES, PROMISE_PATTERN, metadataFields, metadataForToken, saveMetadata } from './metadata.js';
+import { registerStats } from './stats.js';
 
 const TRON_ADDR = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
 const addr = z.string().regex(TRON_ADDR, 'invalid TRON address');
@@ -22,9 +23,12 @@ export interface AppDeps {
   db: DB;
   indexer?: Indexer;
   sanctioned?: Set<string>;
+  /** Launchpad fee parameters (read from the contract at boot), for revenue stats. */
+  params?: { createFeeSun: number; migrationFeeSun: number };
+  monitor?: { level: 'ok' | 'warn' | 'critical'; checks: { name: string; level: string; detail: string }[]; lastRun: number };
 }
 
-export async function buildApp({ config, db, indexer, sanctioned = new Set() }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ config, db, indexer, sanctioned = new Set(), params, monitor }: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: config.NODE_ENV === 'test' ? false : { level: 'info' },
     trustProxy: config.TRUST_PROXY,
@@ -76,12 +80,22 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
   };
 
   // ------------------------------------------------------------ health / config
-  app.get('/health', async () => ({
-    ok: true,
-    indexedBlock: indexer?.cursor ?? null,
-    headBlock: indexer?.headSeen || null,
-    behindBlocks: indexer && indexer.headSeen ? Math.max(0, indexer.headSeen - indexer.cursor) : null,
-  }));
+  // Uptime monitors: HTTP 503 when a critical check fails (e.g. the launchpad holds less TRX than its curves).
+  app.get('/health', async (_req, reply) => {
+    const status = monitor?.level ?? 'ok';
+    if (status === 'critical') reply.code(503);
+    return {
+      ok: status !== 'critical',
+      status,
+      indexedBlock: indexer?.cursor ?? null,
+      headBlock: indexer?.headSeen || null,
+      behindBlocks: indexer && indexer.headSeen ? Math.max(0, indexer.headSeen - indexer.cursor) : null,
+      checks: monitor?.checks ?? [],
+      checkedAt: monitor?.lastRun || null,
+    };
+  });
+
+  registerStats(app, db, { launchpad: config.LAUNCHPAD_ADDRESS, trxUsd: config.TRX_USD, createFeeSun: params?.createFeeSun ?? 0, migrationFeeSun: params?.migrationFeeSun ?? 0 });
 
   const rewardTokens = [{ symbol: 'TRX', address: 'TRX', decimals: 6 }].concat(
     config.REWARD_TOKENS.split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
@@ -263,7 +277,43 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set() }: 
       if (!p) return reply.code(404).send({ error: 'not found' });
       return { ...withPending(pendingTokenRow(p), pv), pending: true };
     }
-    return withPending(tokenRow(r), pv);
+    const labels = Object.fromEntries((db.prepare('SELECT address, label FROM fee_labels WHERE token = ?').all(address) as { address: string; label: string }[]).map((l) => [l.address, l.label]));
+    return { ...withPending(tokenRow(r), pv), labels };
+  });
+
+  // Fee wallet labels ("Marketing", "Dev"): cosmetic, off-chain, set by the token's fee manager (or its creator once locked).
+  app.post('/tokens/:address/labels', { config: { rateLimit: { max: 20, timeWindow: '10 minutes' } } }, async (req) => {
+    const who = requireAuth(req);
+    const { address } = z.object({ address: addr }).parse(req.params);
+    const body = z.object({
+      labels: z.array(z.object({
+        address: addr,
+        label: z.string().trim().max(24).refine((v) => !PROMISE_PATTERN.test(v), 'label must not promise income, yield or returns'),
+      })).max(3),
+    }).parse(req.body);
+    const tok = db.prepare('SELECT creator, fee_admin, fee_config, pending_fee_config FROM tokens WHERE address = ?').get(address) as
+      { creator: string; fee_admin: string | null; fee_config: string | null; pending_fee_config: string | null } | undefined;
+    if (!tok) throw new HttpError(404, 'not found');
+    const manager = tok.fee_admin ?? tok.creator;
+    if (who !== manager) throw new HttpError(403, 'only the fee manager can label wallets');
+    const allowed = new Set<string>();
+    for (const c of [tok.fee_config, tok.pending_fee_config]) {
+      for (const r of (c ? (JSON.parse(c).recipients as { address: string }[]) : [])) allowed.add(r.address);
+    }
+    const now = Date.now();
+    tx(db, () => {
+      for (const l of body.labels) {
+        if (!allowed.has(l.address)) throw new HttpError(400, `${l.address} is not a fee wallet of this token`);
+        if (l.label) {
+          db.prepare(`INSERT INTO fee_labels(token, address, label, set_by, updated_at) VALUES (?, ?, ?, ?, ?)
+                      ON CONFLICT(token, address) DO UPDATE SET label = excluded.label, set_by = excluded.set_by, updated_at = excluded.updated_at`)
+            .run(address, l.address, l.label, who, now);
+        } else {
+          db.prepare('DELETE FROM fee_labels WHERE token = ? AND address = ?').run(address, l.address);
+        }
+      }
+    });
+    return { ok: true };
   });
 
   app.get('/tokens/:address/trades', async (req) => {

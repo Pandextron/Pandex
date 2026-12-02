@@ -46,6 +46,12 @@ const schema = z.object({
   KEEPER_PAYOUT_EVERY_MS: z.coerce.number().int().min(60_000).default(3_600_000),
   KEEPER_COLLECT_EVERY_MS: z.coerce.number().int().min(60_000).default(6 * 3_600_000),
   KEEPER_BURN_MIN_TRX: z.coerce.number().nonnegative().default(5),
+  /** Monitoring: alerts go to this Discord/Slack-style webhook (optional; always logged). */
+  ALERT_WEBHOOK_URL: z.string().url().optional(),
+  MONITOR_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+  MONITOR_INTERVAL_MS: z.coerce.number().int().min(15_000).default(60_000),
+  MONITOR_MAX_BEHIND: z.coerce.number().int().min(1).default(100),
+  MONITOR_KEEPER_MIN_TRX: z.coerce.number().nonnegative().default(50),
 });
 
 export type Config = z.infer<typeof schema> & { DB_PATH: string };

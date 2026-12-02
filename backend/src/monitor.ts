@@ -1,0 +1,120 @@
+import { TronWeb } from 'tronweb';
+import type { DB } from './db.js';
+import type { Config } from './config.js';
+import type { Indexer } from './indexer.js';
+
+export type Level = 'ok' | 'warn' | 'critical';
+export interface Check { name: string; level: Level; detail: string }
+
+/**
+ * Watches the things that need a human:
+ *  - the indexer falling behind TRON
+ *  - the keeper wallet running out of TRX
+ *  - the launchpad holding less TRX than its live curves should (possible drain)
+ *  - a sudden large drop in the launchpad balance
+ *  - trading paused by the guardian, guardian power about to expire
+ * Alerts go to ALERT_WEBHOOK_URL (Discord or Slack style), at most once per 30 min per problem.
+ */
+export class Monitor {
+  checks: Check[] = [];
+  lastRun = 0;
+  private tw: TronWeb;
+  private behindSince = 0;
+  private lastBalance: { at: number; sun: number } | null = null;
+  private lastAlert = new Map<string, number>();
+  private timer?: NodeJS.Timeout;
+
+  constructor(private db: DB, private cfg: Config, private indexer: Indexer | undefined, private log: (msg: string, extra?: object) => void) {
+    this.tw = new TronWeb({ fullHost: cfg.TRON_NODE, headers: cfg.TRONGRID_API_KEY ? { 'TRON-PRO-API-KEY': cfg.TRONGRID_API_KEY } : {} });
+    this.tw.setAddress(cfg.LAUNCHPAD_ADDRESS);
+  }
+
+  start() {
+    const run = () => this.run().catch((e) => this.log('monitor run failed', { err: String(e) }));
+    void run();
+    this.timer = setInterval(run, this.cfg.MONITOR_INTERVAL_MS);
+  }
+
+  stop() { if (this.timer) clearInterval(this.timer); }
+
+  get level(): Level {
+    return this.checks.some((c) => c.level === 'critical') ? 'critical' : this.checks.some((c) => c.level === 'warn') ? 'warn' : 'ok';
+  }
+
+  private async read(contract: string, sig: string): Promise<bigint> {
+    const r = await this.tw.transactionBuilder.triggerConstantContract(contract, sig, {}, [], this.cfg.LAUNCHPAD_ADDRESS);
+    return BigInt('0x' + (r.constant_result?.[0] || '0'));
+  }
+
+  async run() {
+    const c: Check[] = [];
+    const now = Date.now();
+
+    // 1. sync
+    if (this.indexer && this.indexer.headSeen) {
+      const behind = Math.max(0, this.indexer.headSeen - this.indexer.cursor);
+      if (behind > this.cfg.MONITOR_MAX_BEHIND) this.behindSince ||= now; else this.behindSince = 0;
+      const stuckMin = this.behindSince ? (now - this.behindSince) / 60_000 : 0;
+      c.push({ name: 'sync', level: stuckMin >= 5 ? 'warn' : 'ok', detail: `${behind} blocks behind${stuckMin >= 5 ? ` for ${Math.round(stuckMin)} min` : ''}` });
+    }
+
+    // 2. keeper balance
+    if (this.cfg.KEEPER_KEY) {
+      const keeper = TronWeb.address.fromPrivateKey(this.cfg.KEEPER_KEY) as string;
+      const trx = Number(await this.tw.trx.getBalance(keeper)) / 1e6;
+      c.push({ name: 'keeper', level: trx < this.cfg.MONITOR_KEEPER_MIN_TRX ? 'warn' : 'ok', detail: `${keeper} has ${trx.toFixed(1)} TRX` });
+    }
+
+    // 3. launchpad solvency: it must hold at least the TRX of every live curve
+    const balSun = Number(await this.tw.trx.getBalance(this.cfg.LAUNCHPAD_ADDRESS));
+    const curvesSun = Number((this.db.prepare('SELECT SUM(CAST(real_trx AS REAL)) AS v FROM tokens WHERE migrated = 0').get() as { v: number | null }).v ?? 0);
+    const short = curvesSun - balSun;
+    const tolerance = Math.max(10e6, curvesSun * 0.01); // indexing lag between reads
+    c.push({
+      name: 'solvency',
+      level: short > tolerance ? 'critical' : 'ok',
+      detail: `launchpad holds ${(balSun / 1e6).toFixed(1)} TRX, live curves need ${(curvesSun / 1e6).toFixed(1)} TRX`,
+    });
+
+    // 4. sudden drop (>20% and >1,000 TRX within one interval)
+    if (this.lastBalance) {
+      const drop = this.lastBalance.sun - balSun;
+      const big = drop > 1_000e6 && drop > this.lastBalance.sun * 0.2;
+      c.push({ name: 'outflow', level: big ? 'critical' : 'ok', detail: big ? `balance fell ${(drop / 1e6).toFixed(0)} TRX since last check` : 'normal' });
+    }
+    this.lastBalance = { at: now, sun: balSun };
+
+    // 5. guardian
+    try {
+      const paused = (await this.read(this.cfg.LAUNCHPAD_ADDRESS, 'isTradingPaused()')) === 1n;
+      const expiry = Number(await this.read(this.cfg.LAUNCHPAD_ADDRESS, 'guardianExpiry()')) * 1000;
+      const daysLeft = (expiry - now) / 86_400_000;
+      c.push({ name: 'trading', level: paused ? 'warn' : 'ok', detail: paused ? 'trading is PAUSED by the guardian' : 'open' });
+      if (daysLeft > 0) c.push({ name: 'guardian', level: daysLeft < 7 ? 'warn' : 'ok', detail: `pause power ends in ${daysLeft.toFixed(1)} days` });
+    } catch { /* older launchpad without a guardian */ }
+
+    this.checks = c;
+    this.lastRun = now;
+    for (const x of c) if (x.level !== 'ok') await this.alert(x);
+  }
+
+  private async alert(x: Check) {
+    const key = `${x.name}:${x.level}`;
+    const last = this.lastAlert.get(key) ?? 0;
+    if (Date.now() - last < 30 * 60_000) return;
+    this.lastAlert.set(key, Date.now());
+    const text = `${x.level === 'critical' ? '🚨' : '⚠️'} Pandex ${x.level.toUpperCase()} · ${x.name}: ${x.detail}`;
+    this.log(text);
+    const url = this.cfg.ALERT_WEBHOOK_URL;
+    if (!url) return;
+    try {
+      await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(/discord/i.test(url) ? { content: text } : { text }),
+      });
+    } catch (e) {
+      this.log('alert webhook failed', { err: String(e) });
+    }
+  }
+}
