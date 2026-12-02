@@ -68,7 +68,7 @@ export function FeePanel({ token: tk, onChanged }: { token: Token; onChanged: ()
   const renounced = st !== null && st.feeAdmin === null;
   const burnHeld = !!st && st.manualBurn && !st.inactive && st.burnSince > 0 && Date.now() < st.burnSince + st.burnMaxHoldMs;
   const pendingDue = !!st?.pending && Date.now() >= st.pending.effectiveAt;
-  const parts = splitParts(cfg.recipients, tk.rewards?.holderBps ?? 0, cfg.burnBps, { me: address, creator: tk.creator, rewardSymbol: tk.rewards?.rewardToken?.symbol, inactive: st?.inactive });
+  const parts = splitParts(cfg.recipients, tk.rewards?.holderBps ?? 0, cfg.burnBps, { me: address, creator: tk.creator, rewardSymbol: tk.rewards?.rewardToken?.symbol, inactive: st?.inactive, labels: tk.labels });
 
   return (
     <Panel title={t('Creator fees')} right={<span className="chip">{t('0.5% of every trade')}</span>}>
@@ -85,7 +85,7 @@ export function FeePanel({ token: tk, onChanged }: { token: Token; onChanged: ()
       {st?.pending && (
         <div className="notice">
           <b>{pendingDue ? t('New split ready:') : t('New split in {d}:', { d: until(st.pending.effectiveAt) })}</b>{' '}
-          {splitParts(st.pending.recipients, st.pending.holderBps, st.pending.burnBps).map((p) => `${p.label} ${p.pct}%`).join(' · ')}
+          {splitParts(st.pending.recipients, st.pending.holderBps, st.pending.burnBps, { labels: tk.labels }).map((p) => `${p.label} ${p.pct}%`).join(' · ')}
           {pendingDue && <button className="btn btn-sm" style={{ marginLeft: 8 }} disabled={!connected || busy} onClick={() => run(t('Applied'), () => lp.adminCall('applyFeeConfig(address)', tk.address))}>{t('Apply')}</button>}
         </div>
       )}

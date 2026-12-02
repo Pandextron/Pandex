@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { useQuery } from '../lib/hooks';
 import { short } from '../lib/format';
 import { useLaunchpad } from '../wallet/launchpad';
+import { useSession } from '../wallet/session';
 import { Empty, TokenImage } from '../components/ui';
 import { FeeSplit, splitParts } from '../components/FeeSplit';
 import { trxStr, until, useAction, useFeeState } from '../components/FeePanel';
@@ -18,19 +19,21 @@ export function Manage() {
   const tok = useQuery((s) => api.token(token, s), [token], 30_000);
   const { pot, st, reload } = useFeeState(token);
   const { busy, msg, run } = useAction(() => { reload(); tok.reload(); });
+  const { session, signIn } = useSession();
+  const [labelMsg, setLabelMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const tk = tok.data && 'address' in tok.data ? tok.data : null;
   const cfg = tk?.feeConfig;
   const curHolder = tk?.rewards?.holderBps ?? 0;
 
-  const [rows, setRows] = useState<{ address: string; pct: string }[]>([]);
+  const [rows, setRows] = useState<{ address: string; pct: string; label?: string }[]>([]);
   const [burnPct, setBurnPct] = useState('0');
   const [holderPct, setHolderPct] = useState('0');
   const [handover, setHandover] = useState('');
   const [renounceText, setRenounceText] = useState('');
   useEffect(() => {
     if (!cfg) return;
-    setRows(cfg.recipients.map((r) => ({ address: r.address, pct: String(r.bps / 100) })));
+    setRows(cfg.recipients.map((r) => ({ address: r.address, pct: String(r.bps / 100), label: tok.data?.labels?.[r.address] ?? '' })));
     setBurnPct(String(cfg.burnBps / 100));
     setHolderPct(String(curHolder / 100));
   }, [cfg, curHolder]);
@@ -73,7 +76,7 @@ export function Manage() {
         <section className="facet card-m">
           <h2>1 · {t('Where fees go')}</h2>
           <p className="help">{t('Now:')}</p>
-          <FeeSplit parts={splitParts(cfg.recipients, curHolder, cfg.burnBps, { me: address, rewardSymbol: tk.rewards?.rewardToken?.symbol })} />
+          <FeeSplit parts={splitParts(cfg.recipients, curHolder, cfg.burnBps, { me: address, rewardSymbol: tk.rewards?.rewardToken?.symbol, labels: tk.labels })} />
           {st?.pending && (
             <div className="notice">
               <b>{Date.now() < st.pending.effectiveAt ? t('Already scheduled (live in {d}):', { d: until(st.pending.effectiveAt) }) : t('Already scheduled (ready):')}</b>{' '}
@@ -86,13 +89,28 @@ export function Manage() {
           {rows.map((r, i) => (
             <div key={i} className="edit-row">
               <span className="swatch" style={{ background: ['#ff2338', '#ff6b7a', '#ffa3ad'][i] }} />
+              <input className="input label-in" maxLength={24} placeholder={t('Label, e.g. Marketing')} value={r.label ?? ''} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} aria-label={`Wallet ${i + 1} label`} />
               <input className="input mono" placeholder={t('Wallet address (T…)')} value={r.address} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, address: e.target.value } : x)))} />
               <input className="input mono pct-in" inputMode="decimal" value={r.pct} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, pct: e.target.value } : x)))} aria-label={`Wallet ${i + 1} %`} />
               <span>%</span>
               <button className="btn btn-sm" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label="Remove wallet">✕</button>
             </div>
           ))}
-          {rows.length < 3 && <button className="btn btn-sm" style={{ margin: '4px 0 10px' }} onClick={() => setRows([...rows, { address: '', pct: '0' }])}>{t('+ Add a wallet (marketing, team…)')}</button>}
+          {rows.length < 3 && <button className="btn btn-sm" style={{ margin: '4px 0 10px' }} onClick={() => setRows([...rows, { address: '', pct: '0', label: '' }])}>{t('+ Add a wallet (marketing, team…)')}</button>}
+          <div className="row" style={{ gap: 8, margin: '0 0 10px', flexWrap: 'wrap' }}>
+            <button className="btn btn-sm" disabled={busy} onClick={async () => {
+              setLabelMsg(null);
+              try {
+                const s = session?.token ?? (await signIn());
+                if (!s) throw new Error(t('Sign-in was cancelled'));
+                await api.saveLabels(s, token, rows.filter((r) => r.address.trim()).map((r) => ({ address: r.address.trim(), label: (r.label ?? '').trim() })));
+                setLabelMsg({ ok: true, text: t('Labels saved ✓') });
+                tok.reload();
+              } catch (e) { setLabelMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); }
+            }}>{t('Save labels')}</button>
+            <span className="dim" style={{ fontSize: 12 }}>{t('Labels show next to each wallet and change instantly (no delay, free signature). New wallets can be labelled once their change is scheduled.')}</span>
+          </div>
+          {labelMsg && <p className={labelMsg.ok ? 'ok' : 'err'}>{labelMsg.text}</p>}
           {tk.rewards && (
             <div className="edit-row">
               <span className="swatch" style={{ background: '#ffd24a' }} />

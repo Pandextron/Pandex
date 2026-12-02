@@ -2,6 +2,8 @@ import type React from 'react';
 import { HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { Manage } from './pages/Manage';
 import { Stats } from './pages/Stats';
+import { Docs } from './pages/Docs';
+import { Contracts } from './pages/Contracts';
 import { Header, Footer } from './components/Header';
 import { Board } from './pages/Board';
 import { TokenPage } from './pages/TokenPage';
@@ -28,6 +30,8 @@ export default function App() {
           <Route path="/u/:address" element={<Profile />} />
           <Route path="/terms" element={<Terms />} />
           <Route path="/stats" element={<Stats />} />
+          <Route path="/docs" element={<Docs />} />
+          <Route path="/contracts" element={<Contracts />} />
           <Route path="*" element={<div className="shell"><Empty title="Page not found" /></div>} />
         </Routes>
         </RoutedBoundary>

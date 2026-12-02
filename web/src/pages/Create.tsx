@@ -34,7 +34,7 @@ export function Create() {
   const [twitter, setTwitter] = useState('');
   const [telegram, setTelegram] = useState('');
   const [initialBuy, setInitialBuy] = useState('');
-  const [recipients, setRecipients] = useState<{ address: string; pct: string }[]>([]);
+  const [recipients, setRecipients] = useState<{ address: string; pct: string; label?: string }[]>([]);
   const [burnPct, setBurnPct] = useState(0);
   const [holderPct, setHolderPct] = useState(0);
   const [rewardToken, setRewardToken] = useState('TRX');
@@ -142,7 +142,12 @@ export function Create() {
       const topic = TronWeb.sha3('TokenCreated(address,address,string,string,bytes32)').slice(2);
       const ev = info.log?.find((l) => l.topics[0] === topic);
       setStep('done');
-      if (ev) nav(`/t/${TronWeb.address.fromHex('41' + ev.topics[1].slice(24))}`);
+      if (ev) {
+        const tokenAddr = TronWeb.address.fromHex('41' + ev.topics[1].slice(24));
+        const labels = recipients.filter((r) => r.address.trim() && (r.label ?? '').trim()).map((r) => ({ address: r.address.trim(), label: (r.label ?? '').trim() }));
+        if (labels.length && token) void api.saveLabelsWhenIndexed(token, tokenAddr, labels).catch(() => { /* labels can be set later on the Manage page */ });
+        nav(`/t/${tokenAddr}`);
+      }
     } catch (e) {
       setStep('idle');
       setError(e instanceof Error ? e.message : String(e));
@@ -206,7 +211,7 @@ export function Create() {
             ? [{ address: address ?? '', bps: Math.max(0, 100 - burnPct - holderPct) * 100 }]
             : recipients.map((r) => ({ address: r.address, bps: Math.round((Number(r.pct) || 0) * 100) })),
           holderPct * 100, burnPct * 100,
-          { me: address, rewardSymbol: rewardTokens.find((x) => x.address === rewardToken)?.symbol },
+          { me: address, rewardSymbol: rewardTokens.find((x) => x.address === rewardToken)?.symbol, labels: Object.fromEntries(recipients.filter((r) => r.label).map((r) => [r.address, r.label!])) },
         ).filter((p) => p.pct > 0 || p.kind === 'wallet')} />
         <div style={{ height: 14 }} />
         {recipients.length === 0 ? (
@@ -215,6 +220,7 @@ export function Create() {
           recipients.map((r, i) => (
             <div key={i} className="row" style={{ marginBottom: 8 }}>
               <span className="swatch" style={{ background: COLORS[i] }} />
+              <input className="input" style={{ width: 130 }} maxLength={24} placeholder={t('Label, e.g. Marketing')} value={r.label ?? ''} onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} aria-label={`Wallet ${i + 1} label`} />
               <input className="input mono" style={{ flex: 1 }} value={r.address} placeholder={t('T… wallet address')} onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, address: e.target.value } : x)))} />
               <input className="input mono" style={{ width: 80 }} value={r.pct} inputMode="decimal" onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, pct: e.target.value.replace(/[^0-9.]/g, '') } : x)))} />
               <span className="muted">%</span>
@@ -224,7 +230,7 @@ export function Create() {
         )}
         <div className="row" style={{ marginTop: 10, flexWrap: 'wrap' }}>
           {recipients.length < 3 && (
-            <button className="btn btn-sm" onClick={() => setRecipients(recipients.length === 0 ? [{ address: address ?? '', pct: String(100 - burnPct - holderPct) }, { address: '', pct: '0' }] : [...recipients, { address: '', pct: '0' }])}>{t('+ Add wallet')}</button>
+            <button className="btn btn-sm" onClick={() => setRecipients(recipients.length === 0 ? [{ address: address ?? '', pct: String(100 - burnPct - holderPct), label: t('Dev') }, { address: '', pct: '0', label: t('Marketing') }] : [...recipients, { address: '', pct: '0', label: '' }])}>{t('+ Add wallet')}</button>
           )}
           <div className="spacer" />
           <span className="muted" style={{ fontSize: 12 }}>🔥 {t('Buyback & burn')}</span>

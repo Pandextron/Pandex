@@ -40,6 +40,8 @@ export interface Token {
     minHolderBalance: string;
     fundedTrx: number;
   } | null;
+  /** Fee wallet labels set by the fee manager ("Marketing", "Dev"…), keyed by address. Single-token responses only. */
+  labels?: Record<string, string>;
   admin?: {
     feeAdmin: string | null;
     pendingFeeConfig: { recipients: { address: string; bps: number }[]; burnBps: number; holderBps: number; effectiveAt: number } | null;
@@ -64,7 +66,11 @@ export interface Trade {
 
 export interface Candle { t: number; o: number; h: number; l: number; c: number; v: number }
 export interface Holder { holder: string; amount: string; isCurve: boolean }
-export interface AppConfig { launchpad: string; trxUsd: number; maxImageBytes: number; rewardTokens: RewardTokenInfo[]; zap?: string | null }
+export interface AppConfig {
+  launchpad: string; trxUsd: number; maxImageBytes: number; rewardTokens: RewardTokenInfo[]; zap?: string | null;
+  publicApiUrl?: string;
+  contracts?: { launchpad: string; migrator: string | null; rewardsVault: string | null; zap: string | null };
+}
 
 export class ApiError extends Error {
   status: number;
@@ -83,6 +89,36 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await r.json()) as T; // a cancelled or truncated body throws instead of yielding {}
 }
 
+type LabelJob = { session: string; token: string; labels: { address: string; label: string }[]; until: number };
+const QKEY = 'pandex.pendingLabels';
+function readQueue(): LabelJob[] {
+  try { return (JSON.parse(sessionStorage.getItem(QKEY) ?? '[]') as LabelJob[]).filter((x) => x.until > Date.now()); } catch { return []; }
+}
+function writeQueue(q: LabelJob[]) {
+  try { sessionStorage.setItem(QKEY, JSON.stringify(q)); } catch { /* storage unavailable */ }
+}
+let draining = false;
+/** Process queued label saves (safe to call any time; one loop at a time). */
+export async function resumeLabelQueue() {
+  if (draining) return;
+  draining = true;
+  try {
+    for (let q = readQueue(); q.length; q = readQueue()) {
+      for (const job of q) {
+        try {
+          await api.saveLabels(job.session, job.token, job.labels);
+          writeQueue(readQueue().filter((x) => x.token !== job.token));
+        } catch (e) {
+          if (!(e instanceof ApiError) || e.status !== 404) writeQueue(readQueue().filter((x) => x.token !== job.token)); // give up on real errors
+        }
+      }
+      if (readQueue().length) await new Promise((r) => setTimeout(r, 5000));
+    }
+  } finally {
+    draining = false;
+  }
+}
+
 export const api = {
   config: (s?: AbortSignal) => get<AppConfig>('/config', s),
   health: (s?: AbortSignal) => get<{ ok: boolean; indexedBlock: number | null; behindBlocks: number | null }>('/health', s),
@@ -96,6 +132,23 @@ export const api = {
   candles: (address: string, interval: string, s?: AbortSignal) => get<{ items: Candle[] }>(`/tokens/${address}/candles?interval=${interval}`, s),
   holders: (address: string, s?: AbortSignal) => get<{ items: Holder[] }>(`/tokens/${address}/holders`, s),
   imageUrl: (path: string | null) => (path ? config.apiUrl + path : null),
+
+  async saveLabels(session: string, token: string, labels: { address: string; label: string }[]) {
+    const r = await fetch(config.apiUrl + `/tokens/${token}/labels`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session }, body: JSON.stringify({ labels }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new ApiError(r.status, (j as { error?: string }).error ?? `HTTP ${r.status}`);
+  },
+
+  /**
+   * After a launch the token appears once its block is final (~1 min). Labels wait in sessionStorage and are
+   * retried every 5 s (also after a page reload, via resumeLabelQueue) until the backend knows the token.
+   */
+  saveLabelsWhenIndexed(session: string, token: string, labels: { address: string; label: string }[]) {
+    const q = readQueue().filter((x) => x.token !== token);
+    q.push({ session, token, labels, until: Date.now() + 5 * 60_000 });
+    writeQueue(q);
+    return resumeLabelQueue();
+  },
 
   async uploadMetadata(token: string, form: FormData) {
     const r = await fetch(config.apiUrl + '/metadata', { method: 'POST', body: form, headers: { authorization: 'Bearer ' + token } });

@@ -11,6 +11,9 @@ import './styles/app.css';
 import App from './App';
 import { WalletRoot } from './wallet/WalletRoot';
 import { I18nProvider } from './lib/i18n';
+import { resumeLabelQueue } from './lib/api';
+
+void resumeLabelQueue(); // finish fee-wallet labels from a launch interrupted by a reload
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

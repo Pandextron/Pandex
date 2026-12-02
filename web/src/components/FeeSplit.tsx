@@ -14,11 +14,11 @@ export function splitParts(
   recipients: { address: string; bps: number }[],
   holderBps: number,
   burnBps: number,
-  opts: { me?: string | null; creator?: string; rewardSymbol?: string; inactive?: boolean } = {},
+  opts: { me?: string | null; creator?: string; rewardSymbol?: string; inactive?: boolean; labels?: Record<string, string> } = {},
 ): SplitPart[] {
   const parts: SplitPart[] = recipients.map((r, i) => ({
     kind: 'wallet',
-    label: r.address && (r.address === opts.creator || r.address === opts.me) ? (r.address === opts.me ? t('Your wallet') : t('Creator wallet')) : t('Wallet {n}', { n: i + 1 }),
+    label: opts.labels?.[r.address] || (r.address && (r.address === opts.creator || r.address === opts.me) ? (r.address === opts.me ? t('Your wallet') : t('Creator wallet')) : t('Wallet {n}', { n: i + 1 })),
     sub: r.address ? short(r.address) : t('address not set'),
     pct: r.bps / 100,
     color: SPLIT_COLORS.wallets[i] ?? SPLIT_COLORS.wallets[0],

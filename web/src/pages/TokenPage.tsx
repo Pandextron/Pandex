@@ -60,6 +60,7 @@ export function TokenPage() {
                 {links?.website && <a className="chip" href={links.website} target="_blank" rel="noreferrer noopener">{t('web')} ↗</a>}
                 {links?.twitter && <a className="chip" href={links.twitter} target="_blank" rel="noreferrer noopener">X ↗</a>}
                 {links?.telegram && <a className="chip" href={links.telegram} target="_blank" rel="noreferrer noopener">TG ↗</a>}
+                <ShareButtons token={tk} />
               </div>
               {tk.metadata?.description && <p className="muted" style={{ margin: '10px 0 0' }}>{tk.metadata.description}</p>}
             </div>
@@ -145,6 +146,23 @@ export function TokenPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Share links point at the backend's /share page, which carries the X/Telegram preview card. */
+function ShareButtons({ token: tk }: { token: Token }) {
+  const cfg = useQuery((s) => api.config(s), [], 0);
+  const [copied, setCopied] = useState(false);
+  const base = cfg.data?.publicApiUrl ?? config.apiUrl;
+  const url = `${base.replace(/\/$/, '')}/share/${tk.address}`;
+  const text = t('{name} (${sym}) on Pandex', { name: tk.name, sym: tk.symbol });
+  return (
+    <span className="share-row">
+      <a className="chip" href={`https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`} target="_blank" rel="noreferrer noopener">{t('Post on X')} ↗</a>
+      <button className="chip" style={{ cursor: 'pointer', background: 'none' }} onClick={() => navigator.clipboard?.writeText(url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>
+        {copied ? t('Link copied ✓') : t('Copy share link')}
+      </button>
+    </span>
   );
 }
 
