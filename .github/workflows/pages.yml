@@ -37,7 +37,7 @@ jobs:
       - run: npm ci
       - run: npm run build
         env:
-          VITE_BASE: /${{ github.event.repository.name }}/
+          VITE_BASE: ./ # relative: the same build works on pandex.meme and on <user>.github.io/<repo>/
           VITE_NETWORK: ${{ vars.PANDEX_NETWORK || 'Nile' }}
           VITE_TRON_NODE: ${{ (vars.PANDEX_NETWORK == 'Mainnet') && 'https://api.trongrid.io' || 'https://nile.trongrid.io' }}
           VITE_LAUNCHPAD: ${{ vars.PANDEX_LAUNCHPAD || 'TUquLwQpna3ks22nGDqkwny6j1id21oq2i' }} # Nile testnet default (contracts/deployments/nile.json)

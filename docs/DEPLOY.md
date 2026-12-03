@@ -50,3 +50,18 @@ BLOCKED_COUNTRIES= npm start
 `NETWORK=mainnet` requires explicit `VIRTUAL_TRX`, `CREATE_FEE_TRX`, `MIGRATION_FEE_TRX` and a multisig `TREASURY`.
 Decided 2026-12-02: graduate at about **$45k** market cap, so `VIRTUAL_TRX=10400` at TRX ≈ $0.30 (graduation market cap
 ≈ 14.4 × VIRTUAL_TRX in TRX; about 30,500 TRX goes into the pool). Recompute with the TRX price on deploy day.
+
+
+## Custom domain: pandex.meme
+
+The site build uses relative paths, so it works on `pandex.meme` and on `pandextron.github.io/Pandex/` alike.
+
+1. DNS at the registrar (apex + www):
+   - `A` records for `pandex.meme`: `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`
+   - `AAAA` records for `pandex.meme`: `2606:50c0:8000::153`, `2606:50c0:8001::153`, `2606:50c0:8002::153`, `2606:50c0:8003::153`
+   - `CNAME` for `www` -> `pandextron.github.io`
+   - remove any default parking/forwarding records the registrar added for `@` and `www`
+2. GitHub: account Settings -> Pages -> "Add a domain" to verify `pandex.meme` (TXT record), so nobody else can claim it.
+3. Repo Settings -> Pages -> Custom domain: `pandex.meme` -> Save; once the DNS check passes, tick "Enforce HTTPS".
+4. Later, for the production backend: `A` record `api.pandex.meme` -> server IP, and set the repo variable
+   `PANDEX_API_URL=https://api.pandex.meme`. The backend already allows `https://pandex.meme` (CORS) and uses it for share links.

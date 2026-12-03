@@ -21,7 +21,7 @@ const schema = z.object({
   SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters'),
   SESSION_TTL_SEC: z.coerce.number().int().default(60 * 60 * 24),
   /** Comma-separated list of allowed browser origins. */
-  CORS_ORIGINS: z.string().default('http://localhost:5173,https://pandextron.github.io'),
+  CORS_ORIGINS: z.string().default('http://localhost:5173,https://pandex.meme,https://www.pandex.meme,https://pandextron.github.io'),
   /** ISO country codes blocked at the API (read from a trusted CDN header, e.g. CF-IPCountry). */
   BLOCKED_COUNTRIES: z.string().default('US,GB,CU,IR,KP,SY'),
   COUNTRY_HEADER: z.string().default('cf-ipcountry'),
@@ -43,7 +43,7 @@ const schema = z.object({
   MIGRATOR_ADDRESS: z.string().optional(),
   /** Public URLs for link previews: where this API is reachable, and the website. */
   PUBLIC_API_URL: z.string().url().default('http://127.0.0.1:8787'),
-  SITE_URL: z.string().url().default('https://pandextron.github.io/Pandex/'),
+  SITE_URL: z.string().url().default('https://pandex.meme/'),
   /** PandexZap (pay with USDT). Shown to the site via /config. */
   ZAP_ADDRESS: z.string().optional(),
   REWARDS_VAULT_ADDRESS: z.string().optional(),
