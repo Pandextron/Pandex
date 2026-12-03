@@ -63,7 +63,8 @@
     "name": "APENFT",
     "address": "TFczxzPhnThNSqr5by8tvxsdCFRRz6cPNq",
     "decimals": 6,
-    "group": "SUN ecosystem"
+    "group": "SUN ecosystem",
+    "hidden": true
   },
   {
     "symbol": "SUNDOG",

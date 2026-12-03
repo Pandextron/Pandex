@@ -101,7 +101,8 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
   registerStats(app, db, { key: config.STATS_KEY, launchpad: config.LAUNCHPAD_ADDRESS, trxUsd: config.TRX_USD, createFeeSun: params?.createFeeSun ?? 0, migrationFeeSun: params?.migrationFeeSun ?? 0 });
 
   type RewardTokenInfo = { symbol: string; address: string; decimals: number; name?: string; logo?: string; group?: string; pair?: boolean };
-  const fromFile: RewardTokenInfo[] = config.REWARD_TOKENS_FILE ? JSON.parse(fs.readFileSync(config.REWARD_TOKENS_FILE, 'utf8')) : [];
+  // Entries marked "hidden" stay in the file (and allowed on-chain) but are not offered on the site.
+  const fromFile: RewardTokenInfo[] = config.REWARD_TOKENS_FILE ? (JSON.parse(fs.readFileSync(config.REWARD_TOKENS_FILE, 'utf8')) as (RewardTokenInfo & { hidden?: boolean })[]).filter((t) => !t.hidden) : [];
   const fromEnv: RewardTokenInfo[] = config.REWARD_TOKENS.split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
     const [symbol, address, decimals] = x.split(':');
     const group = /^(USDT|USDD|USDC|TUSD)$/.test(symbol) ? 'Stablecoins' : /^(SUN|JST|BTT|WIN|HTX|NFT)$/.test(symbol) ? 'SUN ecosystem' : 'Memecoins';
