@@ -48,6 +48,9 @@ BLOCKED_COUNTRIES= npm start
 
 ## Mainnet (later, after the audit)
 `NETWORK=mainnet` requires explicit `VIRTUAL_TRX`, `CREATE_FEE_TRX`, `MIGRATION_FEE_TRX` and a multisig `TREASURY`.
+Graduation costs whoever triggers it (normally the keeper) ~8M energy, about **800 TRX** at 100 sun/energy, almost all of it
+deploying the SunSwap pool (measured on Nile 2026-12-03). Set `MIGRATION_FEE_TRX` to cover it (e.g. 1,000–1,500 TRX, ~3–5% of
+the ~30,500 TRX raised at a $45k graduation) and keep the keeper funded with at least 1,000 TRX.
 Decided 2026-12-02: graduate at about **$45k** market cap, so `VIRTUAL_TRX=10400` at TRX ≈ $0.30 (graduation market cap
 ≈ 14.4 × VIRTUAL_TRX in TRX; about 30,500 TRX goes into the pool). Recompute with the TRX price on deploy day.
 

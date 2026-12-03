@@ -91,6 +91,7 @@ async function main() {
   await app.listen({ port: config.PORT, host: config.HOST });
   void indexer.start();
   const keeper = config.KEEPER_KEY ? new Keeper(db, config, (msg, extra) => app.log.info(extra ?? {}, msg), quoteRate) : null;
+  if (monitor && keeper) monitor.keeperShortfall = () => keeper.shortfall;
   keeper?.start();
   monitor?.start();
   if (!keeper) app.log.info('keeper disabled (no KEEPER_KEY)');

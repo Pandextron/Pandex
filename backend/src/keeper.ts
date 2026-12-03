@@ -59,13 +59,42 @@ export class Keeper {
     return r.constant_result?.[0] ?? '';
   }
 
+  /** Last "keeper needs more TRX" problem, for /health and alerts (null when fine). */
+  shortfall: { label: string; needTrx: number; haveTrx: number; at: number } | null = null;
+
+  /**
+   * Dry-run first, then send with a fee limit sized to the measured energy (+30%). If the wallet cannot cover that
+   * (its staked energy counted), the transaction is NOT sent: a failed send would still burn everything up to the
+   * fee limit. Graduations (deploying a SunSwap pool) cost ~8M energy, ~800 TRX at 100 sun/energy.
+   */
   private async send(contract: string, sig: string, params: { type: string; value: unknown }[], label: string) {
-    const { transaction, result } = await this.tw.transactionBuilder.triggerSmartContract(contract, sig, { feeLimit: 1_000 * SUN }, params, this.tw.defaultAddress.base58 as string);
+    const from = this.tw.defaultAddress.base58 as string;
+    const [sim, res, bal, chain] = await Promise.all([
+      this.tw.transactionBuilder.triggerConstantContract(contract, sig, {}, params, from),
+      this.tw.trx.getAccountResources(from).catch(() => ({} as Record<string, number>)),
+      this.tw.trx.getBalance(from),
+      this.tw.trx.getChainParameters().catch(() => [] as { key: string; value?: number }[]),
+    ]);
+    const ret = (sim.transaction as unknown as { ret?: { ret?: string }[] } | undefined)?.ret;
+    if (!sim.result?.result || ret?.some((x) => x.ret === 'FAILED')) throw new Error('dry run failed');
+    const energy = Number((sim as { energy_used?: number }).energy_used ?? 0);
+    const price = (chain as { key: string; value?: number }[]).find((x) => x.key === 'getEnergyFee')?.value ?? 100;
+    const r = res as Record<string, number>;
+    const staked = Math.max(0, (r.EnergyLimit ?? 0) - (r.EnergyUsed ?? 0));
+    const needSun = Math.ceil(Math.max(0, energy * 1.3 - staked) * price) + 2 * SUN; // +2 TRX bandwidth margin
+    const haveSun = Number(bal);
+    if (needSun > haveSun) {
+      this.shortfall = { label, needTrx: needSun / SUN, haveTrx: haveSun / SUN, at: Date.now() };
+      throw new Error(`keeper needs ~${(needSun / SUN).toFixed(0)} TRX for "${label}" but has ${(haveSun / SUN).toFixed(0)} TRX; not sent`);
+    }
+    const feeLimit = Math.min(Math.max(Math.ceil(energy * 1.3 * price), 20 * SUN), 3_000 * SUN);
+    const { transaction, result } = await this.tw.transactionBuilder.triggerSmartContract(contract, sig, { feeLimit }, params, from);
     if (!result?.result) throw new Error('build failed');
     const signed = await this.tw.trx.sign(transaction);
     const sent = await this.tw.trx.sendRawTransaction(signed);
     if (!sent.result) throw new Error('broadcast failed');
-    this.log(`keeper: ${label}`, { txid: sent.txid });
+    this.shortfall = null;
+    this.log(`keeper: ${label}`, { txid: sent.txid, energy, feeLimitTrx: feeLimit / SUN });
     return sent.txid as string;
   }
 

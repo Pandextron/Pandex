@@ -116,7 +116,7 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
     setQuote(null);
     setNetFee(null);
     const n = Number(amount);
-    if (!amount || !(n > 0) || (token.complete && !graduated)) return;
+    if (!amount || !(n > 0) || ((token.complete || token.progress >= 0.9999) && !graduated)) return;
     const id = setTimeout(async () => {
       try {
         const e = await estimate();
@@ -190,7 +190,7 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
     }
   };
 
-  if (token.complete && !graduated) return <Graduating token={token} onDone={onTraded} />;
+  if ((token.complete || token.progress >= 0.9999) && !graduated) return <Graduating token={token} onDone={onTraded} />;
   if (graduated && !router) {
     return (
       <Panel title={t('Trade')}>
@@ -289,7 +289,14 @@ interface CoinInfo { symbol: string; address: string; decimals: number; logo?: s
 /** Curve is full, waiting for the move to SunSwap. The bot graduates it; anyone can press the button if it is slow. */
 function Graduating({ token, onDone }: { token: Token; onDone: () => void }) {
   const lp = useLaunchpad();
-  const { connected } = useWallet();
+  const { connected, address } = useWallet();
+  const [cost, setCost] = useState<number | null>(null); // TRX the caller would burn
+  useEffect(() => {
+    if (!address) return;
+    lp.estimateFee(config.launchpad, 'graduate(address)', [{ type: 'address', value: token.address }], address, 0, 8_000_000)
+      .then((v) => setCost(Number(v) / 1e6)).catch(() => setCost(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address, token.address]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [since] = useState(Date.now());
@@ -319,7 +326,8 @@ function Graduating({ token, onDone }: { token: Token; onDone: () => void }) {
       </div>
       {secs > 90 && (
         <>
-          <p className="dim" style={{ fontSize: 12 }}>{t('Taking longer than usual. Anyone can finish it (you pay the network fee):')}</p>
+          <p className="dim" style={{ fontSize: 12 }}>{t('Taking longer than usual. Pandex normally does this for you; anyone can also finish it, paying the network fee themselves:')}</p>
+          {cost !== null && <p className="net-fee high" style={{ fontSize: 12 }}>{t('Network fee for graduating')} ≈ {cost.toFixed(0)} TRX {t('(it deploys the SunSwap pool)')}</p>}
           <button className="btn btn-block" disabled={!connected || busy} onClick={go}>{connected ? t('Graduate now') : t('Connect wallet to graduate')}</button>
         </>
       )}

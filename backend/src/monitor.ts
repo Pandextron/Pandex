@@ -24,6 +24,9 @@ export class Monitor {
   private lastAlert = new Map<string, number>();
   private timer?: NodeJS.Timeout;
 
+  /** Set by main: the keeper's last "not enough TRX" problem, if any. */
+  keeperShortfall?: () => { label: string; needTrx: number; haveTrx: number } | null;
+
   constructor(private db: DB, private cfg: Config, private indexer: Indexer | undefined, private log: (msg: string, extra?: object) => void) {
     this.tw = new TronWeb({ fullHost: cfg.TRON_NODE, headers: cfg.TRONGRID_API_KEY ? { 'TRON-PRO-API-KEY': cfg.TRONGRID_API_KEY } : {} });
     this.tw.setAddress(cfg.LAUNCHPAD_ADDRESS);
@@ -62,7 +65,12 @@ export class Monitor {
     if (this.cfg.KEEPER_KEY) {
       const keeper = TronWeb.address.fromPrivateKey(this.cfg.KEEPER_KEY) as string;
       const trx = Number(await this.tw.trx.getBalance(keeper)) / 1e6;
-      c.push({ name: 'keeper', level: trx < this.cfg.MONITOR_KEEPER_MIN_TRX ? 'warn' : 'ok', detail: `${keeper} has ${trx.toFixed(1)} TRX` });
+      const short = this.keeperShortfall?.();
+      c.push({
+        name: 'keeper',
+        level: short ? 'critical' : trx < this.cfg.MONITOR_KEEPER_MIN_TRX ? 'warn' : 'ok',
+        detail: short ? `${keeper} has ${trx.toFixed(1)} TRX but needs ~${short.needTrx.toFixed(0)} TRX for: ${short.label}` : `${keeper} has ${trx.toFixed(1)} TRX`,
+      });
     }
 
     // 3. launchpad solvency: it must hold at least the TRX of every live curve

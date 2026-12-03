@@ -495,4 +495,7 @@ export const ZH: Record<string, string> = {
   "cheapest: pay with {s}": "最省钱：用 {s} 支付",
   "(energy, paid to TRON; less if your wallet has staked energy)": "（能量费用，支付给波场网络；钱包有质押能量则更少）",
   "Can't reach the Pandex server right now, so launching is unavailable and only TRX is listed. Please try again in a moment.": "暂时无法连接 Pandex 服务器，因此无法发行代币，且仅显示 TRX。请稍后再试。",
+  "Taking longer than usual. Pandex normally does this for you; anyone can also finish it, paying the network fee themselves:": "耗时比平时长。通常由 Pandex 自动完成；任何人也可以自行完成，但需自付网络费用：",
+  "Network fee for graduating": "毕业的网络费用",
+  "(it deploys the SunSwap pool)": "（需要部署 SunSwap 资金池）",
 };
