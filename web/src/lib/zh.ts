@@ -494,4 +494,5 @@ export const ZH: Record<string, string> = {
   "Network fee": "网络费用",
   "cheapest: pay with {s}": "最省钱：用 {s} 支付",
   "(energy, paid to TRON; less if your wallet has staked energy)": "（能量费用，支付给波场网络；钱包有质押能量则更少）",
+  "Can't reach the Pandex server right now, so launching is unavailable and only TRX is listed. Please try again in a moment.": "暂时无法连接 Pandex 服务器，因此无法发行代币，且仅显示 TRX。请稍后再试。",
 };

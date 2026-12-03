@@ -33,3 +33,16 @@ export const RWA_SOON: { symbol: string; name: string }[] = [
   { symbol: 'MSTRx', name: 'Strategy' },
   { symbol: 'COINx', name: 'Coinbase' },
 ];
+
+/** Reward coins offered on mainnet, in display order (coins this network does not offer show greyed as "Mainnet"). */
+export const PLANNED_REWARDS: { symbol: string; name: string; group: string }[] = [
+  { symbol: 'TRX', name: 'TRON', group: 'Native' },
+  { symbol: 'USDT', name: 'Tether USD', group: 'Stablecoins' },
+  { symbol: 'BTC', name: 'Bitcoin (wrapped on TRON)', group: 'Majors' },
+  { symbol: 'SUN', name: 'SUN', group: 'SUN ecosystem' },
+  { symbol: 'JST', name: 'JUST', group: 'SUN ecosystem' },
+  { symbol: 'BTT', name: 'BitTorrent', group: 'SUN ecosystem' },
+  { symbol: 'HTX', name: 'HTX', group: 'SUN ecosystem' },
+  { symbol: 'WIN', name: 'WINkLink', group: 'SUN ecosystem' },
+  { symbol: 'SUNDOG', name: 'Sundog', group: 'Memecoins' },
+];

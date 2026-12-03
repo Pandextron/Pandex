@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { RewardTokenInfo } from '../lib/api';
 import { t } from '../lib/i18n';
-import { logoFor, PLANNED_PAIRS, RWA_SOON } from '../lib/tokens';
+import { logoFor, PLANNED_PAIRS, PLANNED_REWARDS, RWA_SOON } from '../lib/tokens';
 
 /** Logo (bundled for known tokens, else the list's URL), or a lettered badge when there is none. */
 export function TokenLogo({ tok, size = 22 }: { tok: Pick<RewardTokenInfo, 'symbol' | 'logo'>; size?: number }) {
@@ -12,15 +12,21 @@ export function TokenLogo({ tok, size = 22 }: { tok: Pick<RewardTokenInfo, 'symb
     : <span className="tok-badge" style={{ width: size, height: size, fontSize: size * 0.36 }}>{tok.symbol.replace(/x$/, '').slice(0, 4)}</span>;
 }
 
-/** Holder-reward coin choice: the same logo-card grid as the pair picker, ordered by group, each card tagged. */
+/** Holder-reward coin choice: the same logo-card grid as the pair picker. Coins offered on mainnet but not on this
+ *  network show greyed with a "Mainnet" tag, like the pair picker. */
 export function TokenPicker({ tokens, value, onChange }: { tokens: RewardTokenInfo[]; value: string; onChange: (address: string) => void }) {
+  const live = tokens.map((x) => ({ ...x, off: false }));
+  const extra = PLANNED_REWARDS
+    .filter((p) => !tokens.some((x) => x.symbol.toUpperCase() === p.symbol))
+    .map((p) => ({ symbol: p.symbol, name: p.name, group: p.group, address: 'planned:' + p.symbol, decimals: 0, off: true }));
   return (
     <div className="pair-grid reward-grid" role="radiogroup" aria-label={t('Paid in')}>
-      {tokens.map((x) => (
-        <button key={x.address} type="button" role="radio" aria-checked={value === x.address} aria-label={x.symbol}
-          className={'pair-card' + (value === x.address ? ' on' : '')} onClick={() => onChange(x.address)} title={x.name ?? x.symbol}>
+      {[...live, ...extra].map((x) => (
+        <button key={x.address} type="button" role="radio" aria-checked={!x.off && value === x.address} aria-label={x.symbol} disabled={x.off}
+          className={'pair-card' + (!x.off && value === x.address ? ' on' : '') + (x.off ? ' off' : '')} onClick={() => !x.off && onChange(x.address)}
+          title={x.off ? t('Available on mainnet') : x.name ?? x.symbol}>
           <TokenLogo tok={x} size={30} />
-          <span className="pair-text"><b>{x.symbol}</b><small>{t(x.group ?? 'Other')}</small></span>
+          <span className="pair-text"><b>{x.symbol}</b><small>{x.off ? t('Mainnet') : t(x.group ?? 'Other')}</small></span>
         </button>
       ))}
     </div>

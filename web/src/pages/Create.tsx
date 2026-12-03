@@ -40,7 +40,7 @@ export function Create() {
   const [rewardToken, setRewardToken] = useState('TRX');
   const [minHolder, setMinHolder] = useState('100000');
   const appConfig = useQuery((s) => api.config(s), []);
-  const rewardTokens = appConfig.data?.rewardTokens ?? [{ symbol: 'TRX', address: 'TRX', decimals: 6 }];
+  const rewardTokens = appConfig.data?.rewardTokens ?? [{ symbol: 'TRX', address: 'TRX', decimals: 6, group: 'Native' }];
   const [step, setStep] = useState<Step>('idle');
   const [pledge, setPledge] = useState(false);
   const [lockFees, setLockFees] = useState(false);
@@ -222,6 +222,9 @@ export function Create() {
       </h1>
       <p className="muted" style={{ marginTop: 0 }}>{t('Fair launch on a bonding curve. No presale, no team tokens. Graduates to SunSwap V3 with liquidity locked forever.')}</p>
 
+      {appConfig.error && !appConfig.data && (
+        <p className="notice" style={{ marginTop: 0 }}>{t("Can't reach the Pandex server right now, so launching is unavailable and only TRX is listed. Please try again in a moment.")}</p>
+      )}
       <Panel title={t('Basics')}>
         <div className="create-layout">
           <div>
