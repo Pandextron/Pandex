@@ -372,6 +372,47 @@ export function useLaunchpad() {
     [call, ensureAllowance],
   );
 
+  /** Network fee (sun) of a launch: dry run of the exact create call (first buy excluded, it may need an approve),
+   *  plus a typical first-buy cost. Falls back to typical figures when the dry run cannot run. */
+  const estimateLaunch = useCallback(
+    async (createFeeTrx: number, quote: string | null, fees: FeeRouting, lockFees: boolean, withFirstBuy: boolean) => {
+      if (!address) return null;
+      const rewards = (fees.holderBps ?? 0) > 0;
+      const typical = (rewards ? 1_700_000 : 800_000) + (withFirstBuy ? 120_000 : 0);
+      const common = [
+        { type: 'string', value: 'Estimate' },
+        { type: 'string', value: 'EST' },
+        { type: 'bytes32', value: '0x' + '11'.repeat(32) },
+        { type: 'address[]', value: fees.recipients.map((r) => r.address) },
+        { type: 'uint16[]', value: fees.recipients.map((r) => r.bps) },
+        { type: 'uint16', value: fees.burnBps },
+        { type: 'uint16', value: fees.holderBps ?? 0 },
+      ];
+      const dl = Math.floor(Date.now() / 1000) + 600;
+      const minHold = (BigInt(Math.floor(fees.minHolderTokens ?? 0)) * 10n ** 18n).toString();
+      const sun = quote
+        ? await estimateFee(config.launchpad, 'createTokenPaired(string,string,bytes32,address[],uint16[],uint16,uint16,address,uint256,address,uint256,uint256,uint256,bool)', [
+            ...common,
+            { type: 'address', value: !fees.rewardToken || fees.rewardToken === quote ? quote : fees.rewardToken === 'TRX' ? ZERO_ADDRESS : fees.rewardToken },
+            { type: 'uint256', value: minHold },
+            { type: 'address', value: quote },
+            { type: 'uint256', value: 0 },
+            { type: 'uint256', value: 0 },
+            { type: 'uint256', value: dl },
+            { type: 'bool', value: lockFees },
+          ], address, Math.floor(createFeeTrx * SUN), typical)
+        : await estimateFee(config.launchpad, (lockFees ? 'createTokenLocked' : 'createToken') + '(string,string,bytes32,address[],uint16[],uint16,uint16,address,uint256,uint256,uint256)', [
+            ...common,
+            { type: 'address', value: fees.rewardToken && fees.rewardToken !== 'TRX' ? fees.rewardToken : ZERO_ADDRESS },
+            { type: 'uint256', value: minHold },
+            { type: 'uint256', value: 0 },
+            { type: 'uint256', value: dl },
+          ], address, Math.floor(createFeeTrx * SUN), typical);
+      return withFirstBuy ? sun + 12_000_000n : sun; // first buy ~120k energy at 100 sun
+    },
+    [address, estimateFee],
+  );
+
   /** Buy a paired token with its quote token (raw units). */
   const buyWithQuote = useCallback(
     async (token: string, quote: string, quoteIn: bigint, minTokensOut: bigint, onStep?: (s: string) => void) => {
@@ -450,7 +491,7 @@ export function useLaunchpad() {
   );
 
   return {
-    createTokenPaired, buyWithQuote, zapQuote, ensureAllowance, routerQuote, routerPath, routerBuy, routerSell,
+    createTokenPaired, estimateLaunch, buyWithQuote, zapQuote, ensureAllowance, routerQuote, routerPath, routerBuy, routerSell,
     quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, graduate, tokenBalance, trxBalance, waitTx, claimable, claimRewards, creatorPot, tw,
     adminState, proposeFeeConfig, adminCall, estimateFee, payoutTerms, read,
   };

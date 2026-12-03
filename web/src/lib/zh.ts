@@ -493,4 +493,5 @@ export const ZH: Record<string, string> = {
   "Confirm the sale in your wallet…": "请在钱包中确认卖出…",
   "Network fee": "网络费用",
   "cheapest: pay with {s}": "最省钱：用 {s} 支付",
+  "(energy, paid to TRON; less if your wallet has staked energy)": "（能量费用，支付给波场网络；钱包有质押能量则更少）",
 };

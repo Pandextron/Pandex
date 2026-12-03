@@ -133,6 +133,21 @@ export function Create() {
     holderPct > 0 && !pledge ? t('Confirm the holder-rewards rules') :
     routingError;
 
+  // Network fee of the launch, shown before signing (refreshed when the settings change).
+  const [launchNetFee, setLaunchNetFee] = useState<number | null>(null);
+  const trxUsd = appConfig.data?.trxUsd ?? 0;
+  useEffect(() => {
+    setLaunchNetFee(null);
+    if (!address || routingError) return;
+    const id = setTimeout(() => {
+      lp.estimateLaunch(CREATE_FEE_TRX, pairInfo?.address ?? null, routing, lockFees && canLock, Number(initialBuy) > 0)
+        .then((v) => setLaunchNetFee(v === null ? null : Number(v) / 1e6))
+        .catch(() => setLaunchNetFee(null));
+    }, 600);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address, routing, routingError, pairInfo?.address, lockFees, canLock, initialBuy]);
+
   const launch = async () => {
     setError(null);
     try {
@@ -343,6 +358,11 @@ export function Create() {
       <div className="facet panel row" style={{ flexWrap: 'wrap' }}>
         <div className="mono" style={{ fontSize: 13 }}>
           <div>{t('Launch fee')} <b>{CREATE_FEE_TRX} TRX</b>{Number(initialBuy) > 0 && <> + {t('first buy')} <b>{initialBuy} {unit}</b></>}</div>
+          {launchNetFee !== null && (
+            <div className="net-fee" style={{ margin: '2px 0 0', fontSize: 12 }}>
+              + {t('Network fee')} ≈ <b>{launchNetFee.toFixed(0)} TRX</b>{trxUsd ? ` (~$${(launchNetFee * trxUsd).toFixed(2)})` : ''} <span className="dim">{t('(energy, paid to TRON; less if your wallet has staked energy)')}</span>
+            </div>
+          )}
           <div className="dim" style={{ fontSize: 11 }}>{t("Name and ticker can't be changed after launch.")}</div>
         </div>
         <div className="spacer" />
