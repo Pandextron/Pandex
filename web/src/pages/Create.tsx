@@ -6,7 +6,7 @@ import { api } from '../lib/api';
 import { useQuery } from '../lib/hooks';
 import { useSession } from '../wallet/session';
 import { Donut, SPLIT_COLORS, splitParts } from '../components/FeeSplit';
-import { PairPicker, TokenLogo, TokenPicker } from '../components/TokenPicker';
+import { PairPicker, TokenPicker } from '../components/TokenPicker';
 import { useLaunchpad, validateFeeRouting, type FeeRouting } from '../wallet/launchpad';
 import { Panel } from '../components/ui';
 import { toRaw, tronscan } from '../lib/format';
