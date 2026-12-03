@@ -382,3 +382,5 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .coin-opt { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px 0 5px; background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--text); font: 600 12px var(--font-mono); cursor: pointer; }
 .coin-opt:hover { border-color: var(--muted); }
 .coin-opt.on { border-color: var(--red); background: var(--red-wash); }
+.net-fee { font-size: 11px; margin-bottom: 10px; color: var(--muted); }
+.net-fee.high { color: #ffb020; }

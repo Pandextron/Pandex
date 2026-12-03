@@ -293,13 +293,16 @@ export function useLaunchpad() {
 
   /** Network fee the user would pay for a call, using their free energy/bandwidth first (sun). */
   const estimateFee = useCallback(
-    async (contract: string, fn: string, params: { type: string; value: unknown }[], from: string) => {
+    async (contract: string, fn: string, params: { type: string; value: unknown }[], from: string, callValueSun = 0, fallbackEnergy = 0) => {
       const [sim, res, chain] = await Promise.all([
-        tw.transactionBuilder.triggerConstantContract(contract, fn, {}, params, from),
+        tw.transactionBuilder.triggerConstantContract(contract, fn, callValueSun ? { callValue: callValueSun } : {}, params, from).catch(() => ({} as Record<string, unknown>)),
         tw.trx.getAccountResources(from).catch(() => ({} as Record<string, number>)),
         tw.trx.getChainParameters().catch(() => [] as { key: string; value?: number }[]),
       ]);
-      const energy = Number((sim as { energy_used?: number }).energy_used ?? 0);
+      // A dry run that cannot complete (e.g. the coin is not approved yet) falls back to a typical figure.
+      const simOk = !((sim as { transaction?: { ret?: { ret?: string }[] } }).transaction?.ret ?? []).some((x) => x.ret === 'FAILED');
+      const simEnergy = Number((sim as { energy_used?: number }).energy_used ?? 0);
+      const energy = simOk && simEnergy > 0 ? simEnergy : fallbackEnergy;
       const r = res as Record<string, number>;
       const freeEnergy = Math.max(0, (r.EnergyLimit ?? 0) - (r.EnergyUsed ?? 0));
       const energyPrice = (chain as { key: string; value?: number }[]).find((p) => p.key === 'getEnergyFee')?.value ?? 100;

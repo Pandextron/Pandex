@@ -491,4 +491,6 @@ export const ZH: Record<string, string> = {
   "The first time, your wallet asks you to approve ${s}.": "首次交易时，钱包会请求授权 ${s}。",
   "Also on SunSwap ↗": "也可在 SunSwap 交易 ↗",
   "Confirm the sale in your wallet…": "请在钱包中确认卖出…",
+  "Network fee": "网络费用",
+  "cheapest: pay with {s}": "最省钱：用 {s} 支付",
 };

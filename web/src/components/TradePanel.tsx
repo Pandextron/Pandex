@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useWallet } from '@tronweb3/tronwallet-adapter-react-hooks';
 import { api, type Token } from '../lib/api';
 import { useQuery } from '../lib/hooks';
+import { config } from '../config';
 import { useLaunchpad, withSlippage } from '../wallet/launchpad';
 import { assetAmount, toRaw, tokens as fmtTokens, trx as fmtTrx, tronscan } from '../lib/format';
 import { Panel } from './ui';
@@ -33,6 +34,8 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
   const [slip, setSlip] = useState(0.02);
   const [quote, setQuote] = useState<string | null>(null);
   const [route, setRoute] = useState<string | null>(null);
+  const [hops, setHops] = useState(0); // SunSwap swaps in the current route
+  const [netFee, setNetFee] = useState<number | null>(null); // TRX
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [lastTx, setLastTx] = useState<string | null>(null);
@@ -42,6 +45,7 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
 
   const appCfg = useQuery((sig) => api.config(sig), [], 0);
   const router = appCfg.data?.zap ?? null;
+  const trxUsd = appCfg.data?.trxUsd ?? 0;
   const pairTok = token.quote ?? null; // paired curve asset
   const graduated = !!token.migrated;
   const known = [...(appCfg.data?.rewardTokens ?? []), ...(appCfg.data?.pairTokens ?? [])];
@@ -79,10 +83,12 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
   /** Route shown under the quote, e.g. "TRX → USDT → BTC → curve". */
   useEffect(() => {
     setRoute(null);
+    setHops(graduated ? 1 : 0);
     if (direct || !router) return;
     const [from, to] = side === 'buy' ? [sel.address, graduated ? token.address : curveCoin] : [graduated ? token.address : curveCoin, sel.address];
     lp.routerPath(router, from, to).then((p) => {
       if (p.length < 2) return;
+      setHops(p.length - 1);
       const names = p.map((a) => (a === token.address ? '$' + token.symbol : known.find((k) => k.address === a)?.symbol ?? 'TRX'));
       const hops = side === 'buy' ? [...names, ...(graduated ? [] : [t('curve')])] : [...(graduated ? [] : [t('curve')]), ...names];
       setRoute(hops.join(' → '));
@@ -108,11 +114,13 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
   // live quote
   useEffect(() => {
     setQuote(null);
+    setNetFee(null);
     const n = Number(amount);
     if (!amount || !(n > 0) || (token.complete && !graduated)) return;
     const id = setTimeout(async () => {
       try {
         const e = await estimate();
+        void estimateNetFee().then(setNetFee).catch(() => setNetFee(null));
         const refund = e.refund && e.refund > 0n ? ' · ' + t('part refunded (curve fills)') : '';
         setQuote(side === 'buy'
           ? `≈ ${fmtTokens(e.out)} $${token.symbol}${refund}`
@@ -123,7 +131,32 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
     }, 250);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [amount, side, token.address, sel.address, graduated]);
+  }, [amount, side, token.address, sel.address, graduated, address, hops]);
+
+  /** Network fee (TRX) the wallet would burn for this trade: dry run of the exact call, or a typical figure per
+   *  swap when the dry run cannot complete (e.g. the coin is not approved yet). Staked energy is taken into account. */
+  const estimateNetFee = async (): Promise<number | null> => {
+    if (!address) return null;
+    const ZERO = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb';
+    const dl = Math.floor(Date.now() / 1000) + 600;
+    const arg = (c: string) => (c === 'TRX' ? ZERO : c);
+    const typical = (side === 'buy' ? 110_000 : 70_000) + 170_000 * hops;
+    let sun: bigint;
+    if (side === 'sell') {
+      const amt = toRaw(amount, 18).toString();
+      sun = direct
+        ? await lp.estimateFee(config.launchpad, 'sell(address,uint256,uint256,uint256)', [{ type: 'address', value: token.address }, { type: 'uint256', value: amt }, { type: 'uint256', value: 0 }, { type: 'uint256', value: dl }], address, 0, typical)
+        : await lp.estimateFee(router!, 'sell(address,uint256,address,uint256,uint256)', [{ type: 'address', value: token.address }, { type: 'uint256', value: amt }, { type: 'address', value: arg(sel.address) }, { type: 'uint256', value: 1 }, { type: 'uint256', value: dl }], address, 0, typical);
+    } else if (direct && !pairTok) {
+      sun = await lp.estimateFee(config.launchpad, 'buy(address,uint256,uint256)', [{ type: 'address', value: token.address }, { type: 'uint256', value: 0 }, { type: 'uint256', value: dl }], address, Math.floor(Number(amount) * 1e6), typical);
+    } else if (direct && pairTok) {
+      sun = await lp.estimateFee(config.launchpad, 'buyWithQuote(address,uint256,uint256,uint256)', [{ type: 'address', value: token.address }, { type: 'uint256', value: toRaw(amount, pairTok.decimals).toString() }, { type: 'uint256', value: 0 }, { type: 'uint256', value: dl }], address, 0, typical + 20_000);
+    } else {
+      const raw = toRaw(amount, sel.decimals);
+      sun = await lp.estimateFee(router!, 'buy(address,address,uint256,uint256,uint256)', [{ type: 'address', value: token.address }, { type: 'address', value: arg(sel.address) }, { type: 'uint256', value: sel.address === 'TRX' ? '0' : raw.toString() }, { type: 'uint256', value: 1 }, { type: 'uint256', value: dl }], address, sel.address === 'TRX' ? Number(raw) : 0, typical);
+    }
+    return Number(sun) / 1e6;
+  };
 
   const submit = async () => {
     setBusy(true);
@@ -225,6 +258,12 @@ export function TradePanel({ token, onTraded }: { token: Token; onTraded: () => 
       </div>
       <div className="mono" style={{ minHeight: 20, fontSize: 13, marginBottom: 4 }}>{quote}</div>
       {route && <div className="dim mono" style={{ fontSize: 11, marginBottom: 8 }}>{t('Route')}: {route}</div>}
+      {netFee !== null && Number(amount) > 0 && (
+        <div className={'net-fee mono' + (netFee >= 15 ? ' high' : '')}>
+          {t('Network fee')} ≈ {netFee < 0.01 ? '0' : netFee.toFixed(1)} TRX{trxUsd ? ` (~$${(netFee * trxUsd).toFixed(2)})` : ''}
+          {!direct && !graduated && <span className="dim"> · {t('cheapest: pay with {s}', { s: symOf(curveCoin) })}</span>}
+        </div>
+      )}
       <button className="btn btn-red btn-block" disabled={!connected || busy || !(Number(amount) > 0)} onClick={submit}>
         {!connected ? t('Connect wallet') : busy ? t('Confirm in wallet…') : side === 'buy' ? t('Buy {s}', { s: '$' + token.symbol }) : t('Sell {s}', { s: '$' + token.symbol })}
       </button>
