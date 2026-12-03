@@ -4,7 +4,7 @@
  */
 const BASE = import.meta.env.BASE_URL;
 const LOCAL: Record<string, string> = {
-  TRX: 'trx', WTRX: 'trx', SUN: 'sun', JST: 'jst', HTX: 'htx', USDT: 'usdt', USDD: 'usdd', WIN: 'win', BTT: 'btt', XAUT: 'xaut',
+  TRX: 'trx', WTRX: 'trx', SUN: 'sun', JST: 'jst', HTX: 'htx', USDT: 'usdt', USDD: 'usdd', WIN: 'win', BTT: 'btt', XAUT: 'xaut', BTC: 'btc', WBTC: 'btc',
 };
 
 export function logoFor(symbol: string, remote?: string): string | undefined {
@@ -19,6 +19,7 @@ export const PLANNED_PAIRS: { symbol: string; name: string }[] = [
   { symbol: 'SUN', name: 'SUN' },
   { symbol: 'JST', name: 'JUST' },
   { symbol: 'HTX', name: 'HTX' },
+  { symbol: 'BTC', name: 'Bitcoin' },
 ];
 
 /** Real-world assets shown as "coming soon" (tokenized gold and stocks on TRON, once SunSwap has liquidity for them). */

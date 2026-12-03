@@ -421,6 +421,7 @@ export const ZH: Record<string, string> = {
   "SUN ecosystem": "SUN 生态",
   "Memecoins": "Meme 币",
   "Other": "其他",
+  "Majors": "主流币",
   "Burn saved {u} now": "立即用存下的 {u} 销毁",
   "Burn {n} {u} now": "立即销毁 {n} {u}",
   "{n} {u} in curve": "曲线中有 {n} {u}",

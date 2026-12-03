@@ -12,24 +12,16 @@ export function TokenLogo({ tok, size = 22 }: { tok: Pick<RewardTokenInfo, 'symb
     : <span className="tok-badge" style={{ width: size, height: size, fontSize: size * 0.36 }}>{tok.symbol.replace(/x$/, '').slice(0, 4)}</span>;
 }
 
-/** Holder-reward token choice, grouped (Native / Stablecoins / SUN ecosystem / Memecoins), with logos. */
+/** Holder-reward coin choice: the same logo-card grid as the pair picker, ordered by group, each card tagged. */
 export function TokenPicker({ tokens, value, onChange }: { tokens: RewardTokenInfo[]; value: string; onChange: (address: string) => void }) {
-  const groups = [...new Set(tokens.map((x) => x.group ?? 'Other'))];
   return (
-    <div className="tok-picker" role="radiogroup" aria-label={t('Paid in')}>
-      {groups.map((g) => (
-        <div key={g} className="tok-group">
-          <small>{t(g)}</small>
-          <div className="tok-row">
-            {tokens.filter((x) => (x.group ?? 'Other') === g).map((x) => (
-              <button key={x.address} type="button" role="radio" aria-checked={value === x.address} aria-label={x.symbol}
-                className={'tok-opt' + (value === x.address ? ' on' : '')} onClick={() => onChange(x.address)} title={x.name ?? x.symbol}>
-                <TokenLogo tok={x} />
-                <span>{x.symbol}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+    <div className="pair-grid reward-grid" role="radiogroup" aria-label={t('Paid in')}>
+      {tokens.map((x) => (
+        <button key={x.address} type="button" role="radio" aria-checked={value === x.address} aria-label={x.symbol}
+          className={'pair-card' + (value === x.address ? ' on' : '')} onClick={() => onChange(x.address)} title={x.name ?? x.symbol}>
+          <TokenLogo tok={x} size={30} />
+          <span className="pair-text"><b>{x.symbol}</b><small>{t(x.group ?? 'Other')}</small></span>
+        </button>
       ))}
     </div>
   );

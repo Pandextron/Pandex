@@ -9,6 +9,14 @@
     "pair": true
   },
   {
+    "symbol": "BTC",
+    "name": "Bitcoin (wrapped on TRON)",
+    "address": "TN3W4H6rK2ce4vX9YnFQHwKENnHjoxb3m9",
+    "decimals": 8,
+    "group": "Majors",
+    "pair": true
+  },
+  {
     "symbol": "SUN",
     "name": "SUN",
     "address": "TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S",
@@ -42,6 +50,20 @@
     "logo": "https://static.tronscan.org/production/upload/logo/new/HTX.png",
     "group": "SUN ecosystem",
     "pair": true
+  },
+  {
+    "symbol": "WIN",
+    "name": "WINkLink",
+    "address": "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+    "decimals": 6,
+    "group": "SUN ecosystem"
+  },
+  {
+    "symbol": "NFT",
+    "name": "APENFT",
+    "address": "TFczxzPhnThNSqr5by8tvxsdCFRRz6cPNq",
+    "decimals": 6,
+    "group": "SUN ecosystem"
   },
   {
     "symbol": "SUNDOG",
