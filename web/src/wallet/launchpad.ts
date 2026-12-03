@@ -5,7 +5,8 @@ import { config } from '../config';
 import { t } from '../lib/i18n';
 
 const SUN = 1_000_000;
-const FEE_LIMIT = 300 * SUN; // max TRX the user can burn for energy on one call
+const FEE_LIMIT = 300 * SUN; // fee cap when the energy could not be measured
+const MAX_FEE_LIMIT = 2_000 * SUN; // never let one call burn more than this
 const deadline = () => Math.floor(Date.now() / 1000) + 120;
 
 /**
@@ -20,20 +21,35 @@ export function useLaunchpad() {
     async (contract: string, fn: string, params: { type: string; value: unknown }[], callValueSun = 0) => {
       if (!address) throw new Error(t('Connect a wallet first'));
       if (!contract) throw new Error('Contract address not configured');
-      // Clear message instead of TRON's CONTRACT_VALIDATE_ERROR when the wallet can't cover amount + fees.
-      const bal = Number(await tw.trx.getBalance(address).catch(() => Number.MAX_SAFE_INTEGER));
-      if (callValueSun > 0 && bal < callValueSun + 2 * SUN) {
-        throw new Error(t('Not enough TRX: you have {b} TRX, but this needs {n} TRX plus network fees (about 5–10 TRX).', { b: (bal / SUN).toFixed(2), n: (callValueSun / SUN).toFixed(2) }));
-      }
       // Dry-run first so a doomed transaction never costs the user anything.
-      const sim = await tw.transactionBuilder.triggerConstantContract(contract, fn, { callValue: callValueSun }, params, address).catch(() => null);
+      const [sim, bal, res, chain] = await Promise.all([
+        tw.transactionBuilder.triggerConstantContract(contract, fn, { callValue: callValueSun }, params, address).catch(() => null),
+        tw.trx.getBalance(address).then(Number).catch(() => Number.MAX_SAFE_INTEGER),
+        tw.trx.getAccountResources(address).catch(() => ({} as Record<string, number>)),
+        tw.trx.getChainParameters().catch(() => [] as { key: string; value?: number }[]),
+      ]);
       const simRet = (sim?.transaction as unknown as { ret?: { ret?: string }[] } | undefined)?.ret;
       // Only trust a dry-run failure that carries a revert reason (not node-side limits).
       if (sim && simRet?.some((x) => x.ret === 'FAILED') && sim.constant_result?.[0]?.startsWith('08c379a0')) throw new Error(explainRevert(sim.constant_result[0]));
+      // The FULL cost up front: amount sent + network fee (measured energy +20%, minus the wallet's own energy) +
+      // bandwidth. A transaction that runs out of energy fails and still burns its fee, so never send one the
+      // wallet cannot pay for.
+      const energy = Number((sim as { energy_used?: number } | null)?.energy_used ?? 0);
+      const price = (chain as { key: string; value?: number }[]).find((x) => x.key === 'getEnergyFee')?.value ?? 100;
+      const r = res as Record<string, number>;
+      const ownEnergy = Math.max(0, (r.EnergyLimit ?? 0) - (r.EnergyUsed ?? 0));
+      const feeSun = Math.ceil(Math.max(0, energy * 1.2 - ownEnergy) * price) + 1 * SUN;
+      if (bal < callValueSun + feeSun) {
+        throw new Error(callValueSun > 0
+          ? t('Not enough TRX: this needs {n} TRX plus about {f} TRX in network fees, and you have {b} TRX.', { n: (callValueSun / SUN).toFixed(2), f: (feeSun / SUN).toFixed(1), b: (bal / SUN).toFixed(2) })
+          : t('Not enough TRX for the network fee: this needs about {f} TRX, and you have {b} TRX.', { f: (feeSun / SUN).toFixed(1), b: (bal / SUN).toFixed(2) }));
+      }
+      // Fee cap sized to this transaction (+30%), so expensive actions do not hit a fixed cap and fail half-way.
+      const feeLimit = energy > 0 ? Math.min(Math.max(Math.ceil(energy * 1.3 * price), 20 * SUN), MAX_FEE_LIMIT) : FEE_LIMIT;
       const { transaction, result } = await tw.transactionBuilder.triggerSmartContract(
         contract,
         fn,
-        { feeLimit: FEE_LIMIT, callValue: callValueSun },
+        { feeLimit, callValue: callValueSun },
         params,
         address,
       );

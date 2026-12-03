@@ -498,4 +498,6 @@ export const ZH: Record<string, string> = {
   "Taking longer than usual. Pandex normally does this for you; anyone can also finish it, paying the network fee themselves:": "耗时比平时长。通常由 Pandex 自动完成；任何人也可以自行完成，但需自付网络费用：",
   "Network fee for graduating": "毕业的网络费用",
   "(it deploys the SunSwap pool)": "（需要部署 SunSwap 资金池）",
+  "Not enough TRX: this needs {n} TRX plus about {f} TRX in network fees, and you have {b} TRX.": "TRX 不足：需要 {n} TRX，另加约 {f} TRX 网络费用，你只有 {b} TRX。",
+  "Not enough TRX for the network fee: this needs about {f} TRX, and you have {b} TRX.": "TRX 不足以支付网络费用：约需 {f} TRX，你只有 {b} TRX。",
 };
