@@ -1,10 +1,9 @@
 # Deploying Pandex to the Nile testnet + GitHub Pages
 
-> **Live on Nile (v4 pairing, 2026-12-02):** launchpad `TVfq7TPaUpRaqrn8Gv6cyqAy9kbVrokmEE`, migrator `TDSvNjhyQg37osReAWgd6tH7rVbiiYMU9o`,
-> rewards vault `TRjuPMpVFMq31LUSyMsqim5PbQVB1gD6oX`, zap (USDT -> TRX, TRX -> pair coin) `TT5pW7XsKyadAQ47exju8XufDfyQYiSukk`,
-> keeper `TRh8LyK7fd2F9oqcdu7rn7UUzZwaSPvZzr`, start block `73228980` (all in `contracts/deployments/nile.json`;
-> earlier deployments in `nile-v1.json`, `nile-v2.json`, `nile-v3a.json`, `nile-v3.json`). Adds: curves paired with SUN,
-> rewards via SunSwap V2 or V3 routes. `start-nile.cmd` / `.sh` read the addresses from `nile.json`;
+> **Live on Nile (v5 router, 2026-12-03):** launchpad `TUquLwQpna3ks22nGDqkwny6j1id21oq2i`, migrator `TGzX4FMiKH7CiX8aMrwLeVY2hoN9udNXUc`,
+> rewards vault `TZ1VHziRpany13X4CUnc2FFQY1wtZnGG3Q`, router `TTDaFxJEsLcBEFbLKNp3o5dy2U3PrW7WvS` (pay/receive TRX, USDT, SUN; trading after
+> graduation), keeper `TRh8LyK7fd2F9oqcdu7rn7UUzZwaSPvZzr`, start block `73255363` (all in `contracts/deployments/nile.json`;
+> earlier deployments in `nile-v1.json` … `nile-v4.json`). `start-nile.cmd` / `.sh` read the addresses from `nile.json`;
 > put the keeper's private key in `backend/data/keeper-key.txt` to run the bot. The Stats page is team-only: the start script
 > creates `backend/data/stats-key.txt` and prints the key (`STATS_KEY` on a server; unset = stats off).
 > Reward tokens allowed on Nile: USDT `TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf` (0.05% pool), SUN `TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt` (0.3% pool).
