@@ -384,7 +384,11 @@ export function useLaunchpad() {
       const id = await callOn(token, 'approve(address,uint256)', [{ type: 'address', value: spender }, { type: 'uint256', value: cap.toString() }]);
       await waitTx(id);
       const after = BigInt('0x' + ((await read(token, 'allowance(address,address)', [{ type: 'address', value: address }, { type: 'address', value: spender }], address)) || '0'));
-      if (after < amount) throw new Error(t('Your wallet approved less than this trade needs. Approve again and keep the suggested (unlimited) amount, or trade a smaller amount.'));
+      if (after < amount) {
+        const dec = Number(BigInt('0x' + ((await read(token, 'decimals()', [], address)) || '0')) || 18);
+        const fmt = (v: bigint) => (Number(v) / 10 ** dec).toLocaleString('en-US', { maximumFractionDigits: 2 });
+        throw new Error(t('Your wallet approved only {a}, but this trade needs {n}. Trade {a} or less, or approve again and type a cap of at least {n} (your wallet\'s Max button can show an outdated balance).', { a: fmt(after), n: fmt(amount) }));
+      }
     },
     [address, callOn, read, waitTx],
   );
