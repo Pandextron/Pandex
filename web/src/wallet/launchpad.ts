@@ -17,24 +17,48 @@ export function useLaunchpad() {
   const { address, signTransaction } = useWallet();
   const tw = useMemo(() => new TronWeb({ fullHost: config.tronNode }), []);
 
+  /** Rehearse a call on the node. reverted: the contract would reject it (data = revert data, may carry a reason).
+   *  null: the node could not be asked (network); the caller then proceeds without the rehearsal. */
+  const dryRun = useCallback(
+    async (contract: string, fn: string, params: { type: string; value: unknown }[], from: string, callValueSun = 0) => {
+      try {
+        const toHex = (a: unknown) => '0x' + TronWeb.address.toHex(String(a)).slice(2);
+        const types = params.map((x) => x.type);
+        const values = params.map((x) => (x.type === 'address' ? toHex(x.value) : x.type === 'address[]' ? (x.value as string[]).map(toHex) : x.value));
+        const parameter = types.length ? tw.utils.abi.encodeParams(types, values).slice(2) : '';
+        const r = await fetch(config.tronNode + '/wallet/triggerconstantcontract', {
+          method: 'POST',
+          body: JSON.stringify({ owner_address: from, contract_address: contract, function_selector: fn, parameter, call_value: callValueSun, visible: true }),
+        }).then((x) => x.json()) as { result?: { result?: boolean; message?: string }; constant_result?: string[]; energy_used?: number; transaction?: { ret?: { ret?: string }[] } };
+        const failed = r.result?.result === false || (r.transaction?.ret ?? []).some((x) => x.ret === 'FAILED');
+        const msg = r.result?.message ? (() => { try { return decodeURIComponent((r.result!.message!.match(/../g) ?? []).map((b) => '%' + b).join('')); } catch { return r.result!.message!; } })() : '';
+        const reverted = failed && (/REVERT/i.test(msg) || (r.constant_result?.[0] ?? '').startsWith('08c379a0') || (r.transaction?.ret ?? []).some((x) => x.ret === 'FAILED'));
+        if (failed && !reverted) return null; // node-side problem, not the contract
+        return { reverted, data: r.constant_result?.[0] ?? '', energy_used: r.energy_used ?? 0 };
+      } catch {
+        return null;
+      }
+    },
+    [tw],
+  );
+
   const callOn = useCallback(
     async (contract: string, fn: string, params: { type: string; value: unknown }[], callValueSun = 0) => {
       if (!address) throw new Error(t('Connect a wallet first'));
       if (!contract) throw new Error('Contract address not configured');
       // Dry-run first so a doomed transaction never costs the user anything.
       const [sim, bal, res, chain] = await Promise.all([
-        tw.transactionBuilder.triggerConstantContract(contract, fn, { callValue: callValueSun }, params, address).catch(() => null),
+        dryRun(contract, fn, params, address, callValueSun),
         tw.trx.getBalance(address).then(Number).catch(() => Number.MAX_SAFE_INTEGER),
         tw.trx.getAccountResources(address).catch(() => ({} as Record<string, number>)),
         tw.trx.getChainParameters().catch(() => [] as { key: string; value?: number }[]),
       ]);
-      const simRet = (sim?.transaction as unknown as { ret?: { ret?: string }[] } | undefined)?.ret;
-      // Only trust a dry-run failure that carries a revert reason (not node-side limits).
-      if (sim && simRet?.some((x) => x.ret === 'FAILED') && sim.constant_result?.[0]?.startsWith('08c379a0')) throw new Error(explainRevert(sim.constant_result[0]));
+      // A rehearsal that reverts means the real transaction would fail: never send it (it would still cost a fee).
+      if (sim?.reverted) throw new Error(explainRevert(sim.data));
       // The FULL cost up front: amount sent + network fee (measured energy +20%, minus the wallet's own energy) +
       // bandwidth. A transaction that runs out of energy fails and still burns its fee, so never send one the
       // wallet cannot pay for.
-      const energy = Number((sim as { energy_used?: number } | null)?.energy_used ?? 0);
+      const energy = Number(sim?.energy_used ?? 0);
       const price = (chain as { key: string; value?: number }[]).find((x) => x.key === 'getEnergyFee')?.value ?? 100;
       const r = res as Record<string, number>;
       const ownEnergy = Math.max(0, (r.EnergyLimit ?? 0) - (r.EnergyUsed ?? 0));
@@ -59,7 +83,7 @@ export function useLaunchpad() {
       if (!sent.result) throw new Error(explainBroadcast(sent.code, sent.message));
       return sent.txid as string;
     },
-    [address, signTransaction, tw],
+    [address, dryRun, signTransaction, tw],
   );
   const call = useCallback(
     (fn: string, params: { type: string; value: unknown }[], callValueSun = 0) => callOn(config.launchpad, fn, params, callValueSun),
@@ -354,6 +378,8 @@ export function useLaunchpad() {
       onStep?.(t('Approve the token in your wallet (one time)…'));
       const id = await callOn(token, 'approve(address,uint256)', [{ type: 'address', value: spender }, { type: 'uint256', value: (2n ** 256n - 1n).toString() }]);
       await waitTx(id);
+      const after = BigInt('0x' + ((await read(token, 'allowance(address,address)', [{ type: 'address', value: address }, { type: 'address', value: spender }], address)) || '0'));
+      if (after < amount) throw new Error(t('Your wallet approved less than this trade needs. Approve again and keep the suggested (unlimited) amount, or trade a smaller amount.'));
     },
     [address, callOn, read, waitTx],
   );
@@ -620,6 +646,16 @@ export function explainRevert(hex?: string): string {
     'not pending': 'This wallet was not offered the fee manager role.',
     'nothing pending': 'No routing change is scheduled.',
     'trading paused': 'Trading is paused for safety. Please try again later.',
+    "amount": "You don't have that many tokens to sell.",
+    "token call": "The token transfer was refused: check your balance and that your wallet approved enough.",
+    "pull": "The token transfer was refused: check your balance and that your wallet approved enough.",
+    "transfer": "A token transfer failed. Please try again.",
+    "liquidity": "The curve doesn't hold enough for this sale. Try a smaller amount.",
+    "not enough liquidity": "Not enough liquidity on SunSwap for this size. Try a smaller amount.",
+    "no liquidity": "Not enough liquidity on SunSwap for this size. Try a smaller amount.",
+    "no route": "There is no swap route for this coin.",
+    "no output": "This trade would return nothing. Try a larger amount.",
+    "value": "The TRX amount doesn't match. Please try again.",
   };
   return map[reason] ? t(map[reason]) : reason ? t('Transaction would fail: {r}', { r: reason }) : t('Transaction would fail (the contract rejected it).');
 }

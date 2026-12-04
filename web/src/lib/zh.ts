@@ -522,4 +522,13 @@ export const ZH: Record<string, string> = {
   "Health": "健康状态",
   "Monitoring is off on this server.": "此服务器未开启监控。",
   "waiting {m}": "已等待 {m}",
+  "Your wallet approved less than this trade needs. Approve again and keep the suggested (unlimited) amount, or trade a smaller amount.": "钱包授权的数量少于本次交易所需。请重新授权并保留建议的（无限）额度，或减少交易数量。",
+  "You don't have that many tokens to sell.": "你没有这么多代币可卖。",
+  "The token transfer was refused: check your balance and that your wallet approved enough.": "代币转账被拒绝：请检查余额以及钱包授权额度是否足够。",
+  "A token transfer failed. Please try again.": "代币转账失败，请重试。",
+  "The curve doesn't hold enough for this sale. Try a smaller amount.": "曲线中的资金不足以完成这笔卖出，请减少数量。",
+  "Not enough liquidity on SunSwap for this size. Try a smaller amount.": "SunSwap 流动性不足，请减少数量。",
+  "There is no swap route for this coin.": "该代币没有兑换路径。",
+  "This trade would return nothing. Try a larger amount.": "这笔交易得不到任何代币，请增加数量。",
+  "The TRX amount doesn't match. Please try again.": "TRX 金额不匹配，请重试。",
 };
