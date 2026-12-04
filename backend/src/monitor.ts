@@ -73,15 +73,17 @@ export class Monitor {
       });
     }
 
-    // 3. launchpad solvency: it must hold at least the TRX of every live curve
+    // 3. launchpad solvency: it must hold at least the TRX of every live curve. Only meaningful once the indexer has
+    //    caught up: while it lags, curves that already graduated on-chain still look live in the database.
+    const lagging = !!this.indexer && this.indexer.headSeen > 0 && this.indexer.headSeen - this.indexer.cursor > this.cfg.MONITOR_MAX_BEHIND;
     const balSun = Number(await this.tw.trx.getBalance(this.cfg.LAUNCHPAD_ADDRESS));
     const curvesSun = Number((this.db.prepare('SELECT SUM(CAST(real_trx AS REAL)) AS v FROM tokens WHERE migrated = 0 AND quote IS NULL').get() as { v: number | null }).v ?? 0);
     const short = curvesSun - balSun;
     const tolerance = Math.max(10e6, curvesSun * 0.01); // indexing lag between reads
     c.push({
       name: 'solvency',
-      level: short > tolerance ? 'critical' : 'ok',
-      detail: `launchpad holds ${(balSun / 1e6).toFixed(1)} TRX, live curves need ${(curvesSun / 1e6).toFixed(1)} TRX`,
+      level: lagging ? 'ok' : short > tolerance ? 'critical' : 'ok',
+      detail: lagging ? 'checked once the indexer has caught up' : `launchpad holds ${(balSun / 1e6).toFixed(1)} TRX, live curves need ${(curvesSun / 1e6).toFixed(1)} TRX`,
     });
 
     // 3b. the same for every quote token of paired curves
@@ -89,7 +91,7 @@ export class Monitor {
       const r = await this.tw.transactionBuilder.triggerConstantContract(q.quote, 'balanceOf(address)', {}, [{ type: 'address', value: this.cfg.LAUNCHPAD_ADDRESS }], this.cfg.LAUNCHPAD_ADDRESS);
       const held = Number(BigInt('0x' + (r.constant_result?.[0] || '0')));
       const shortQ = q.need - held;
-      c.push({ name: `solvency:${q.quote}`, level: shortQ > Math.max(q.need * 0.01, 1) ? 'critical' : 'ok', detail: `launchpad holds ${held} raw units of ${q.quote}, paired curves need ${q.need}` });
+      c.push({ name: `solvency:${q.quote}`, level: !lagging && shortQ > Math.max(q.need * 0.01, 1) ? 'critical' : 'ok', detail: lagging ? 'checked once the indexer has caught up' : `launchpad holds ${held} raw units of ${q.quote}, paired curves need ${q.need}` });
     }
 
     // 4. sudden drop (>20% and >1,000 TRX within one interval)
