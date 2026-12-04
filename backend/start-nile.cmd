@@ -38,6 +38,7 @@ set REWARD_TOKENS=USDT:TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf:6,SUN:TWrZRHY9aKQZcyjp
 set PAIR_TOKENS=USDT:TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf:6,SUN:TWrZRHY9aKQZcyjpovdH6qeCEyYZrRQDZt:18
 
 REM Optional: the bot (keeper). Put its private key in data\keeper-key.txt to switch it on.
+if exist data\trongrid-key.txt set /p TRONGRID_API_KEY=<data\trongrid-key.txt
 if exist data\keeper-key.txt (
   set /p KEEPER_KEY=<data\keeper-key.txt
   echo Keeper bot: ON
