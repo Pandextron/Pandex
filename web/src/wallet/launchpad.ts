@@ -376,7 +376,12 @@ export function useLaunchpad() {
       const cur = BigInt('0x' + ((await read(token, 'allowance(address,address)', [{ type: 'address', value: address }, { type: 'address', value: spender }], address)) || '0'));
       if (cur >= amount) return;
       onStep?.(t('Approve the token in your wallet (one time). If it asks for a spending cap, enter at least the amount you are trading, or more.'));
-      const id = await callOn(token, 'approve(address,uint256)', [{ type: 'address', value: spender }, { type: 'uint256', value: (2n ** 256n - 1n).toString() }]);
+      // Ask for exactly the wallet's balance (at least this trade): wallets like TronLink turn an "unlimited" request
+      // into a manual cap whose Max button can be rounded below the real balance. A concrete amount is shown
+      // pre-filled and covers selling the whole bag.
+      const held = BigInt('0x' + ((await read(token, 'balanceOf(address)', [{ type: 'address', value: address }], address)) || '0'));
+      const cap = held > amount ? held : amount;
+      const id = await callOn(token, 'approve(address,uint256)', [{ type: 'address', value: spender }, { type: 'uint256', value: cap.toString() }]);
       await waitTx(id);
       const after = BigInt('0x' + ((await read(token, 'allowance(address,address)', [{ type: 'address', value: address }, { type: 'address', value: spender }], address)) || '0'));
       if (after < amount) throw new Error(t('Your wallet approved less than this trade needs. Approve again and keep the suggested (unlimited) amount, or trade a smaller amount.'));
