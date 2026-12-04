@@ -98,7 +98,7 @@ export async function buildApp({ config, db, indexer, sanctioned = new Set(), pa
   });
 
   registerShare(app, db, config);
-  registerStats(app, db, { key: config.STATS_KEY, launchpad: config.LAUNCHPAD_ADDRESS, trxUsd: config.TRX_USD, createFeeSun: params?.createFeeSun ?? 0, migrationFeeSun: params?.migrationFeeSun ?? 0 });
+  registerStats(app, db, { key: config.STATS_KEY, ops: () => ({ checks: monitor?.checks ?? [], checkedAt: monitor?.lastRun || null }), launchpad: config.LAUNCHPAD_ADDRESS, trxUsd: config.TRX_USD, createFeeSun: params?.createFeeSun ?? 0, migrationFeeSun: params?.migrationFeeSun ?? 0 });
 
   type RewardTokenInfo = { symbol: string; address: string; decimals: number; name?: string; logo?: string; group?: string; pair?: boolean };
   // Entries marked "hidden" stay in the file (and allowed on-chain) but are not offered on the site.

@@ -33,8 +33,10 @@ interface IV2PairR {
 ///           (the launchpad lets this router sell only for the wallet that called it).
 ///         - After graduation, the token trades through its locked SunSwap V3 pool, with the same functions.
 ///         - The rewards vault uses `swap` to turn fees into holders' reward coin.
+///         - `swap` (the Swap page) charges a platform fee on the input (max 1%, e.g. 0.5%) paid to the fee recipient;
+///           fee-exempt callers (the rewards vault) pay none. Buys and sells of Pandex tokens never pay it.
 /// @dev Holds no funds between transactions; every hop is balance-checked (TRON USDT returns false on success).
-///      Owner powers: set routes only. Slippage is enforced on the final output of each call.
+///      Owner powers: set routes, the swap fee (capped at 1%), its recipient and fee exemptions. No access to funds.
 contract PandexRouter {
     IV3Factory public immutable factory;
     IV2FactoryR public immutable v2Factory; // address(0) = V2 routes disabled
@@ -50,6 +52,10 @@ contract PandexRouter {
     uint8 public constant ROUTE_V2 = 2;
 
     address public owner;
+    uint16 public constant MAX_SWAP_FEE_BPS = 100; // 1%
+    uint16 public swapFeeBps;       // platform fee on `swap`, in basis points of the input
+    address public feeRecipient;    // where swap fees go (the treasury)
+    mapping(address => bool) public feeExempt; // e.g. the rewards vault (holders' conversions are not charged)
     struct Route { uint8 kind; uint24 fee; address hub; }
     mapping(address => Route) public routes; // coin -> its market against a hub (kind 0 = not routable)
 
@@ -60,6 +66,9 @@ contract PandexRouter {
     event RouteSet(address indexed token, uint8 kind, uint24 fee, address hub);
     event RouterTrade(address indexed user, address indexed token, bool isBuy, address otherCoin, uint256 otherAmount, uint256 tokenAmount);
     event OwnershipTransferred(address indexed from, address indexed to);
+    event SwapFeeSet(uint16 bps, address recipient);
+    event FeeExemptSet(address indexed account, bool exempt);
+    event Swapped(address indexed user, address indexed tokenIn, address indexed tokenOut, uint256 amountIn, uint256 fee, uint256 amountOut);
 
     modifier nonReentrant() {
         require(_lock == 1, "reentrant");
@@ -101,6 +110,22 @@ contract PandexRouter {
         }
         routes[token] = Route(kind, kind == ROUTE_V3 ? fee : 0, kind == 0 ? address(0) : hub);
         emit RouteSet(token, kind, fee, hub);
+    }
+
+    /// @notice Platform fee on `swap` (Swap page), capped at 1%, and where it goes.
+    function setSwapFee(uint16 bps, address recipient) external {
+        require(msg.sender == owner, "owner");
+        require(bps <= MAX_SWAP_FEE_BPS, "fee above 1%");
+        require(bps == 0 || recipient != address(0), "recipient");
+        swapFeeBps = bps;
+        feeRecipient = recipient;
+        emit SwapFeeSet(bps, recipient);
+    }
+
+    function setFeeExempt(address account, bool exempt) external {
+        require(msg.sender == owner, "owner");
+        feeExempt[account] = exempt;
+        emit FeeExemptSet(account, exempt);
     }
 
     function transferOwnership(address n) external {
@@ -210,9 +235,21 @@ contract PandexRouter {
     {
         require(to != address(0), "to");
         uint256 got = _take(tokenIn, amountIn);
+        uint256 fee = feeExempt[msg.sender] ? 0 : (got * swapFeeBps) / 10_000;
+        if (fee > 0) {
+            _send(tokenIn, feeRecipient, fee); // the input coin as paid (TRX unwrapped)
+            got -= fee;
+        }
         out = _w(tokenIn) == _w(tokenOut) ? got : _route(_w(tokenIn), _w(tokenOut), got, address(this));
         require(out >= minOut && out > 0, "slippage");
         _send(tokenOut, to, out);
+        emit Swapped(msg.sender, tokenIn, tokenOut, amountIn, fee, out);
+    }
+
+    /// @notice What `swap` would return for `amountIn` from this caller's point of view (fee included), spot estimate.
+    function quoteSwap(address tokenIn, address tokenOut, uint256 amountIn, address user) external view returns (uint256 out, uint256 fee) {
+        fee = feeExempt[user] ? 0 : (amountIn * swapFeeBps) / 10_000;
+        out = quote(tokenIn, tokenOut, amountIn - fee);
     }
 
     // ------------------------------------------------------------ path finding

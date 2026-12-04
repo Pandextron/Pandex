@@ -122,6 +122,10 @@ const hubOf = (h) => (h === 'USDT' ? net.usdt : net.wtrx);
 const sameAddr = (a, b) => tw.address.fromHex(a) === b;
 if (!sameAddr(await pc.router().call(), router.address)) await send(tw, pc, 'setRouter', [router.address]);
 if (!sameAddr(await vc2.router().call(), router.address)) await send(tw, vc2, 'setRouter', [router.address]);
+// Swap page fee (0.5%, max 1%) to the treasury; the rewards vault's conversions are exempt.
+const swapFeeBps = Number(process.env.SWAP_FEE_BPS ?? 50);
+if (Number(await rc.swapFeeBps().call()) !== swapFeeBps) { await send(tw, rc, 'setSwapFee', [swapFeeBps, treasury]); console.log('swap fee', swapFeeBps, 'bps to', treasury); }
+if (!(await rc.feeExempt(vault.address).call())) { await send(tw, rc, 'setFeeExempt', [vault.address, true]); console.log('vault exempt from swap fee'); }
 for (const [t, kind, fee, hub] of net.routes ?? []) {
   try { await send(tw, rc, 'setRoute', [t, kind, fee, hubOf(hub)]); console.log('route', t, kind === 1 ? `V3 ${fee}` : 'V2', 'via', hub); }
   catch (e) { console.log('skip route', t, e.message); }

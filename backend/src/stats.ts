@@ -6,7 +6,7 @@ import type { DB } from './db.js';
 const DAY = 86_400_000;
 const SUN = 1e6;
 
-export interface StatsParams { key?: string;
+export interface StatsParams { key?: string; ops?: () => { checks: { name: string; level: string; detail: string }[]; checkedAt: number | null };
   launchpad: string;
   trxUsd: number;
   createFeeSun: number;
@@ -127,11 +127,26 @@ export function registerStats(app: FastifyInstance, db: DB, p: StatsParams) {
     return a.length === b.length && timingSafeEqual(a, b);
   };
   app.addHook('onRequest', async (req, reply) => {
-    if (req.method === 'OPTIONS' || !/^\/stats(\.csv)?(\?|$)/.test(req.url)) return;
+    if (req.method === 'OPTIONS' || !/^\/stats(\.csv|\/ops)?(\?|$)/.test(req.url)) return;
     if (!allowed(req)) return reply.code(p.key ? 401 : 403).send({ error: p.key ? 'team key required' : 'stats are disabled (STATS_KEY not set)' });
   });
 
   app.get('/stats', async (req) => get(q.parse(req.query).days));
+
+  // Operations (team): coins waiting to graduate, coins about to, and the monitor's checks (bot balance, sync...).
+  app.get('/stats/ops', async () => {
+    const waiting = db.prepare(
+      `SELECT address, name, symbol, quote, completed_at AS completedAt FROM tokens WHERE complete = 1 AND migrated = 0 AND hidden = 0 ORDER BY completed_at`,
+    ).all();
+    const soon = db.prepare(
+      `SELECT address, name, symbol, quote, progress FROM tokens WHERE complete = 0 AND migrated = 0 AND hidden = 0 AND progress >= 0.8 ORDER BY progress DESC LIMIT 20`,
+    ).all();
+    const recent = db.prepare(
+      `SELECT address, name, symbol, migrated_at AS migratedAt FROM tokens WHERE migrated = 1 ORDER BY migrated_at DESC LIMIT 10`,
+    ).all();
+    const o = p.ops?.() ?? { checks: [], checkedAt: null };
+    return { waiting, soon, recent, checks: o.checks, checkedAt: o.checkedAt, generatedAt: Date.now() };
+  });
 
   app.get('/stats.csv', async (req, reply) => {
     const s = get(q.parse(req.query).days);

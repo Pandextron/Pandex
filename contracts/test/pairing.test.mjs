@@ -80,9 +80,11 @@ before(async () => {
   await send(owner, ro, 'setRoute', [jstAddr, 1, 3000, wtrxAddr]);
   await send(owner, ro, 'setRoute', [usdtAddr, 1, 500, wtrxAddr]);
   await send(owner, ro, 'setRoute', [btcAddr, 1, 3000, usdtAddr]);
+  await send(owner, ro, 'setSwapFee', [50, treasury]); // 0.5% on Swap-page swaps
   const v = await owner.contract(A.PandexRewards.abi, vaultAddr);
   await send(owner, v, 'setLaunchpad', [padAddr]);
   await send(owner, v, 'setRouter', [routerAddr]);
+  await send(owner, ro, 'setFeeExempt', [vaultAddr, true]); // holders' conversions are not charged
   for (const t of [jstAddr, usdtAddr, btcAddr]) await send(owner, v, 'allowRewardToken', [t, true]);
   const po = await pad(owner);
   await send(owner, po, 'setMigrator', [migAddr]);
@@ -284,6 +286,27 @@ test('graduation into a TOKEN/JST pool; DEX fees in JST to treasury + creator po
   const d = await send(bob, pb, 'distributeCreatorFees', [token]); // 100% burn: buys on the TOKEN/JST pool
   assert.ok(hasEvent(bob, d, 'BuybackBurn(address,uint256,uint256)'));
   assert.ok((await tokBal(token, BURN)) > burned0, 'post-graduation buyback burned tokens');
+});
+
+test('swap page: 0.5% platform fee on the input to the treasury, capped at 1%; buys/sells and the vault pay none', async () => {
+  const r = await router(carol);
+  const t0 = big(await carol.trx.getBalance(treasury));
+  const q = await r.quoteSwap(ZERO, usdtAddr, (100n * SUN).toString(), addr(carol)).call();
+  const est = big(q.out ?? q[0]), fee = big(q.fee ?? q[1]);
+  assert.equal(fee, SUN / 2n, '0.5 TRX fee on 100 TRX');
+  const u0 = await bal(usdtAddr, addr(carol));
+  const tx = await send(carol, r, 'swap', [ZERO, usdtAddr, 0, ((est * 98n) / 100n).toString(), addr(carol), deadline()], { callValue: Number(100n * SUN) });
+  energy.push(['router swap 100 TRX -> USDT (with fee)', tx.receipt.energy_usage_total]);
+  assert.equal(big(await carol.trx.getBalance(treasury)) - t0, SUN / 2n, 'treasury got 0.5 TRX');
+  const got = (await bal(usdtAddr, addr(carol))) - u0;
+  assert.ok(got > (est * 99n) / 100n && got <= est, `received ${got} vs quote ${est}`);
+  // token -> token: fee in the input token
+  const tu0 = await bal(usdtAddr, treasury);
+  await send(carol, r, 'swap', [usdtAddr, btcAddr, (20n * SUN).toString(), 1, addr(carol), deadline()]);
+  assert.equal((await bal(usdtAddr, treasury)) - tu0, (20n * SUN) / 200n, '0.1 USDT fee on 20 USDT');
+  await assert.rejects(send(owner, await router(owner), 'setSwapFee', [101, treasury]), /1%|REVERT/, 'cap 1%');
+  await assert.rejects(send(carol, r, 'setSwapFee', [0, treasury]), /owner|REVERT/);
+  assert.equal(await r.feeExempt(vaultAddr).call(), true);
 });
 
 test('TRX curves are untouched by pairing', async () => {

@@ -53,6 +53,8 @@ const rc = await owner.contract(A.PandexRouter.abi, zap.address);
 await send(owner, await owner.contract(A.PandexLaunchpad.abi, pad.address), 'setRouter', [zap.address]);
 await send(owner, vc, 'setRouter', [zap.address]);
 await send(owner, rc, 'setRoute', [tusd.address, 1, 3000, wtrx.address]);
+await send(owner, rc, 'setSwapFee', [50, treasury]); // 0.5% on Swap-page swaps
+await send(owner, rc, 'setFeeExempt', [vault.address, true]);
 const tbtc = await deploy(owner, A.TestToken, []);
 const bc = await owner.contract(A.TestToken.abi, tbtc.address);
 await send(owner, bc, 'mint', [owner.defaultAddress.base58, (1_000_000n * SUN).toString()]);

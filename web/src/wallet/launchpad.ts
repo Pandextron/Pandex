@@ -500,6 +500,20 @@ export function useLaunchpad() {
     [callOn, ensureAllowance],
   );
 
+  /** Swap page: router.swap(tokenIn, tokenOut, amountIn, minOut, to, deadline); TRX goes as call value. */
+  const callRouterSwap = useCallback(
+    (router: string, tokenIn: string, tokenOut: string, amountIn: bigint, minOut: bigint, to: string, dl: number, callValueSun: number) =>
+      callOn(router, 'swap(address,address,uint256,uint256,address,uint256)', [
+        { type: 'address', value: tokenIn },
+        { type: 'address', value: tokenOut },
+        { type: 'uint256', value: amountIn.toString() },
+        { type: 'uint256', value: minOut.toString() },
+        { type: 'address', value: to },
+        { type: 'uint256', value: dl },
+      ], callValueSun),
+    [callOn],
+  );
+
   /** Spot quote TRX -> token (fromTrx) or token -> TRX through the router. Raw units. */
   const zapQuote = useCallback(
     (router: string, token: string, amountIn: bigint, fromTrx: boolean) => routerQuote(router, fromTrx ? 'TRX' : token, fromTrx ? token : 'TRX', amountIn),
@@ -507,7 +521,7 @@ export function useLaunchpad() {
   );
 
   return {
-    createTokenPaired, estimateLaunch, buyWithQuote, zapQuote, ensureAllowance, routerQuote, routerPath, routerBuy, routerSell,
+    createTokenPaired, estimateLaunch, buyWithQuote, zapQuote, ensureAllowance, routerQuote, routerPath, routerBuy, routerSell, callRouterSwap,
     quoteBuy, quoteSell, buy, sell, createToken, distributeCreatorFees, graduate, tokenBalance, trxBalance, waitTx, claimable, claimRewards, creatorPot, tw,
     adminState, proposeFeeConfig, adminCall, estimateFee, payoutTerms, read,
   };

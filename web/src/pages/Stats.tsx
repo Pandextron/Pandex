@@ -5,6 +5,7 @@ import { useQuery } from '../lib/hooks';
 import { usd } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Bars } from '../components/Bars';
+import { Operations } from '../components/Operations';
 import { Empty, Panel } from '../components/ui';
 
 interface Day { day: number; launches: number; trades: number; volumeTrx: number; buybackTrx: number; traders: number; protocolFeesTrx: number; creatorFeesTrx: number; graduations: number }
@@ -90,6 +91,7 @@ function StatsView({ statsKey, onLocked }: { statsKey: string; onLocked: () => v
 
       {q.error && !s ? <Empty title={t("Can't reach the Pandex API")}>{q.error}</Empty> : !s ? <div className="facet" style={{ height: 300, opacity: 0.4 }} /> : (
         <>
+          <Operations statsKey={statsKey} />
           <div className="kpis">
             <Kpi label={t('Tokens launched')} value={num(s.totals.tokens)} sub={t('{n} creators', { n: num(s.totals.creators) })} />
             <Kpi label={t('Graduated')} value={num(s.totals.graduated)} sub={t('{p}% of launches', { p: (s.totals.graduationRate * 100).toFixed(1) })} />
