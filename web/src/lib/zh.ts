@@ -531,4 +531,5 @@ export const ZH: Record<string, string> = {
   "There is no swap route for this coin.": "该代币没有兑换路径。",
   "This trade would return nothing. Try a larger amount.": "这笔交易得不到任何代币，请增加数量。",
   "The TRX amount doesn't match. Please try again.": "TRX 金额不匹配，请重试。",
+  "Approve the token in your wallet (one time). If it asks for a spending cap, enter at least the amount you are trading, or more.": "请在钱包中授权该代币（仅需一次）。如果钱包要求设置支出上限，请输入不少于本次交易数量的额度。",
 };

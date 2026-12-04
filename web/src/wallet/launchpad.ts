@@ -375,7 +375,7 @@ export function useLaunchpad() {
       if (!address) throw new Error(t('Connect a wallet first'));
       const cur = BigInt('0x' + ((await read(token, 'allowance(address,address)', [{ type: 'address', value: address }, { type: 'address', value: spender }], address)) || '0'));
       if (cur >= amount) return;
-      onStep?.(t('Approve the token in your wallet (one time)…'));
+      onStep?.(t('Approve the token in your wallet (one time). If it asks for a spending cap, enter at least the amount you are trading, or more.'));
       const id = await callOn(token, 'approve(address,uint256)', [{ type: 'address', value: spender }, { type: 'uint256', value: (2n ** 256n - 1n).toString() }]);
       await waitTx(id);
       const after = BigInt('0x' + ((await read(token, 'allowance(address,address)', [{ type: 'address', value: address }, { type: 'address', value: spender }], address)) || '0'));
