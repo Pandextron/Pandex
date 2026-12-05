@@ -51,9 +51,24 @@ old() { [ -f "$ENV" ] && grep -E "^$1=" "$ENV" | head -1 | cut -d= -f2- || true;
 SESSION_SECRET="$(old SESSION_SECRET)"; SESSION_SECRET="${SESSION_SECRET:-$(openssl rand -hex 32)}"
 STATS_KEY="$(old STATS_KEY)"; STATS_KEY="${STATS_KEY:-$(openssl rand -hex 16)}"
 TRONGRID="$(old TRONGRID_API_KEY)"
-if [ -z "$TRONGRID" ]; then read -rsp "TronGrid API key (input hidden): " TRONGRID; echo; fi
+# Web consoles can add invisible characters when pasting: keep only the key's own characters and check its shape.
+clean() { printf '%s' "$1" | tr -cd '0-9a-fA-F-'; }
+while [ -z "$TRONGRID" ]; do
+  read -rp "TronGrid API key (looks like 1a2b3c4d-...; Enter to skip): " TRONGRID
+  TRONGRID="$(clean "$TRONGRID")"
+  [ -z "$TRONGRID" ] && break
+  if ! printf '%s' "$TRONGRID" | grep -qE '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'; then
+    echo "  That is not a TronGrid key (should be 36 characters like 1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f). Try again."; TRONGRID=""; continue
+  fi
+done
 KEEPER="$(old KEEPER_KEY)"
-if [ -z "$KEEPER" ]; then read -rsp "Keeper bot private key, 64 hex (input hidden, Enter to skip = bot off): " KEEPER; echo; fi
+while [ -z "$KEEPER" ]; do
+  read -rsp "Keeper bot private key, 64 hex (input hidden, Enter to skip = bot off): " KEEPER; echo
+  KEEPER="$(printf '%s' "$KEEPER" | tr -cd '0-9a-fA-F')"
+  [ -z "$KEEPER" ] && break
+  if [ "${#KEEPER}" -ne 64 ]; then echo "  Got ${#KEEPER} characters, expected 64. Try again (paste once)."; KEEPER=""; continue; fi
+  echo "  Keeper key accepted (64 characters)."
+done
 WEBHOOK="$(old ALERT_WEBHOOK_URL)"
 if [ -z "$WEBHOOK" ]; then read -rp "Discord/Slack webhook for alerts (Enter to skip): " WEBHOOK; fi
 
