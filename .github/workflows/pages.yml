@@ -41,7 +41,7 @@ jobs:
           VITE_NETWORK: ${{ vars.PANDEX_NETWORK || 'Nile' }}
           VITE_TRON_NODE: ${{ (vars.PANDEX_NETWORK == 'Mainnet') && 'https://api.trongrid.io' || 'https://nile.trongrid.io' }}
           VITE_LAUNCHPAD: ${{ vars.PANDEX_LAUNCHPAD || 'TUquLwQpna3ks22nGDqkwny6j1id21oq2i' }} # Nile testnet default (contracts/deployments/nile.json)
-          VITE_API_URL: ${{ vars.PANDEX_API_URL || 'http://127.0.0.1:8787' }}
+          VITE_API_URL: ${{ vars.PANDEX_API_URL || 'https://api.pandex.meme' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/dist
