@@ -535,4 +535,6 @@ export const ZH: Record<string, string> = {
   "Your wallet approved only {a}, but this trade needs {n}. Trade {a} or less, or approve again and type a cap of at least {n} (your wallet's Max button can show an outdated balance).": "钱包只授权了 {a}，但本次交易需要 {n}。请交易不超过 {a}，或重新授权并手动输入至少 {n} 的额度（钱包的“最大”按钮可能显示过时的余额）。",
   "Pandex on X": "Pandex 的 X 账号",
   "Pandex on Telegram": "Pandex 的 Telegram",
+  "Pandex is live on the TRON test network (Nile): test coins only, no real money. Mainnet is coming soon.": "Pandex 目前运行在波场测试网（Nile）上：仅使用测试币，不涉及真实资金。主网即将上线。",
+  "Follow for the launch": "关注上线消息",
 };

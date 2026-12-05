@@ -403,3 +403,5 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .socials { display: inline-flex; align-items: center; gap: 12px; }
 .socials a { color: var(--muted); display: inline-flex; }
 .socials a:hover { color: var(--red-hot); }
+.testnet-bar { background: #ffd24a; color: #111; font-size: 12px; font-weight: 600; text-align: center; padding: 6px 16px; line-height: 1.4; }
+.testnet-bar a { color: #111; text-decoration: underline; margin-left: 4px; }

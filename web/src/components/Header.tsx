@@ -14,6 +14,13 @@ export function Header() {
   const [q, setQ] = useState('');
   useColorMode(); // applies the saved/language default; the switch itself lives on the chart
   return (
+    <>
+    {config.network !== 'Mainnet' && (
+      <div className="testnet-bar" role="note">
+        🧪 {t('Pandex is live on the TRON test network (Nile): test coins only, no real money. Mainnet is coming soon.')}{' '}
+        <a href="https://x.com/pandexdotmeme" target="_blank" rel="noreferrer noopener">{t('Follow for the launch')} ↗</a>
+      </div>
+    )}
     <header className="header">
       <div className="header-inner">
         <Link to="/" className="brand" aria-label="Pandex home">
@@ -46,6 +53,7 @@ export function Header() {
       </div>
       <LiveTicker />
     </header>
+    </>
   );
 }
 
