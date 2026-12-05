@@ -400,3 +400,6 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .dot.ok { background: #19c37d; } .dot.warn { background: #ffb020; } .dot.critical { background: var(--red-hot); }
 @media (max-width: 760px) { .ops { grid-template-columns: 1fr; } }
+.socials { display: inline-flex; align-items: center; gap: 12px; }
+.socials a { color: var(--muted); display: inline-flex; }
+.socials a:hover { color: var(--red-hot); }

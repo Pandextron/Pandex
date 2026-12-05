@@ -23,6 +23,8 @@ export function TokenCard({ t: tk }: { t: Token }) {
         </div>
         {tk.migrated ? (
           <span className="chip chip-red">{t('GRADUATED')}</span>
+        ) : tk.complete || tk.progress >= 0.9999 ? (
+          <span className="chip chip-red chip-pulse">{t('GRADUATING…')}</span>
         ) : (
           <span className="mono" style={{ fontSize: 12, color: tk.progress > 0.8 ? 'var(--red-hot)' : 'var(--muted)' }}>{pct(tk.progress)}</span>
         )}

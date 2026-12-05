@@ -5,6 +5,7 @@ import { useColorMode, useLiveFeed } from '../lib/hooks';
 import { short, trx } from '../lib/format';
 import { config } from '../config';
 import { LangSwitch, t } from '../lib/i18n';
+import { Socials } from './Socials';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -39,6 +40,7 @@ export function Header() {
         </form>
         <div className="spacer" />
         {config.network !== 'Mainnet' && <span className="chip chip-red nav-hide-sm">{config.network === 'Unknown' ? 'LOCAL' : config.network.toUpperCase()}</span>}
+        <span className="nav-hide-sm"><Socials size={17} /></span>
         <LangSwitch />
         <WalletActionButton />
       </div>
@@ -81,6 +83,7 @@ export function Footer() {
             <Link to="/contracts">{t('Contracts')}</Link>
             <Link to="/terms">{t('Terms of Use')}</Link>
           </nav>
+          <Socials size={18} />
         </div>
         <div className="footer-note">
           {t('Non-custodial interface on TRON. Tokens can go to zero. Pairing is pricing, not ownership.')}{' '}
